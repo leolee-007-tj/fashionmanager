@@ -9,6 +9,7 @@ const TRANSLATIONS = {
         expenses: { ko: '경비관리', zh: '费用管理', en: 'Expenses', ja: '経費' },
         classification: { ko: '분류키워드', zh: '分类关键词', en: 'Keywords', ja: '分類' },
         excel: { ko: 'Excel 관리', zh: 'Excel管理', en: 'Excel', ja: 'Excel' },
+        smart_import: { ko: '스마트 엑셀 가져오기', zh: '智能Excel导入', en: 'Smart Excel Import', ja: 'スマートExcelインポート' },
         settings: { ko: '설정', zh: '设置', en: 'Settings', ja: '設定' },
     },
     dashboard: {
@@ -26,6 +27,7 @@ const TRANSLATIONS = {
         view_all: { ko: '전체 보기', zh: '查看全部', en: 'View All', ja: '全て表示' },
         currency_cny: { ko: '元', zh: '元', en: 'CNY', ja: '元' },
         items: { ko: '개', zh: '件', en: 'items', ja: '件' },
+        data_source: { ko: '데이터 기준', zh: '数据来源', en: 'Data Source', ja: 'データソース' },
     },
     products: {
         title: { ko: '상품 목록', zh: '商品列表', en: 'Product List', ja: '商品リスト' },
@@ -43,6 +45,7 @@ const TRANSLATIONS = {
         base_price: { ko: '중국기준판매가', zh: '中国基准售价', en: 'Base Price', ja: '基準価格' },
         total_count: { ko: '총 상품', zh: '总商品', en: 'Total Products', ja: '総商品' },
         total_stock: { ko: '총 재고', zh: '总库存', en: 'Total Stock', ja: '総在庫' },
+        displayed_vs_total: { ko: '표시 / 전체', zh: '显示 / 全部', en: 'Displayed / Total', ja: '表示 / 全体' },
         select_all: { ko: '전체 선택', zh: '全选', en: 'Select All', ja: '全選択' },
         change_month: { ko: '년/월 변경', zh: '年月变更', en: 'Change Month', ja: '年月変更' },
         batch_reclassify: { ko: '선택 자동분류', zh: '选择自动分类', en: 'Auto Classify Selected', ja: '選択自動分類' },
@@ -164,6 +167,7 @@ const TRANSLATIONS = {
         level_bronze: { ko: 'Bronze', zh: 'Bronze', en: 'Bronze', ja: 'Bronze' },
         level_normal: { ko: '일반', zh: '普通', en: 'Normal', ja: '一般' },
         count_suffix: { ko: '건', zh: '件', en: 'orders', ja: '件' },
+        count_unit: { ko: '명', zh: '人', en: 'people', ja: '人' },
         cleanup_duplicates: { ko: '중복 정리', zh: '清理重复', en: 'Cleanup Duplicates', ja: '重複整理' },
         cleanup_confirm: { ko: '중복 고객을 정리할까요? 같은 이름의 고객 중 가장 오래된 것 하나만 남기고 나머지는 병합됩니다. 주문 데이터도 함께 이동합니다.', zh: '要清理重复的客户吗？同名客户中只保留最旧的一个，其余将被合并。订单数据也会一起移动。', en: 'Clean up duplicate customers? Only the oldest one will be kept for same name, others will be merged. Order data will be moved too.', ja: '重複顧客を整理しますか？同じ名前の顧客の中で最も古いものだけ残して、他は統合されます。注文データも一緒に移動します。' },
         cleanup_done: { ko: '중복 정리 완료', zh: '重复清理完成', en: 'Duplicates cleaned up', ja: '重複整理完了' },
@@ -182,6 +186,7 @@ const TRANSLATIONS = {
         cost_ratio: { ko: '원가비율', zh: '原价比率', en: 'Cost Ratio', ja: '原価比率' },
         expense: { ko: '경비', zh: '费用', en: 'Expense', ja: '経費' },
         net_profit: { ko: '순이익', zh: '净利润', en: 'Net Profit', ja: '純利益' },
+        net_profit_margin: { ko: '순이익률', zh: '净利润率', en: 'Net Profit Margin', ja: '純利益率' },
         monthly: { ko: '월별', zh: '月度', en: 'Monthly', ja: '月別' },
         annual: { ko: '연간', zh: '年度', en: 'Annual', ja: '年間' },
         monthly_trend: { ko: '월별 추이', zh: '月度趋势', en: 'Monthly Trend', ja: '月別推移' },
@@ -252,6 +257,11 @@ const TRANSLATIONS = {
         category_label: { ko: '분류별 통계', zh: '分类统计', en: 'Category Stats', ja: '分類別統計' },
         not_found: { ko: '경비를 찾을 수 없습니다.', zh: '未找到费用。', en: 'Expense not found.', ja: '経費が見つかりません。' },
         cat_transportation: { ko: '교통비', zh: '交通费', en: 'Transportation', ja: '交通費' },
+        cat_fuel: { ko: '차량 기름값', zh: '汽车油费', en: 'Car fuel', ja: 'ガソリン代' },
+        cat_shopping: { ko: '쇼핑', zh: '购物', en: 'Shopping', ja: '買い物' },
+        monthly: { ko: '매월 반복', zh: '每月重复', en: 'Repeat monthly', ja: '毎月繰り返す' },
+        monthly_help: { ko: '매월 같은 날짜·금액으로 등록됩니다. 날짜가 없는 달은 말일을 사용합니다. 앱을 열면 누락된 달까지 자동 등록하며, 미래 경비는 미리 계산하지 않습니다. 체크를 해제해 저장하면 이후 반복이 중단됩니다. 수정한 금액은 이 항목과 이후 반복분에 적용됩니다.', zh: '每月同日、同金额登记，无该日期则使用月底。打开应用时补登到期月份，不提前计入未来费用。取消勾选并保存可停止后续重复。修改金额适用于本条及后续费用。', en: 'Repeats on the same day and amount; shorter months use the last day. Opening the app fills due months, never future expenses. Uncheck and save to stop. Amount changes apply to this entry and future repeats.', ja: '毎月同日・同額で登録。該当日がない月は月末。アプリを開くと期日分を補完し、将来分は計上しません。チェックを外して保存すると停止。金額変更はこの明細と次回以降に適用。' },
+        delete_repeat_notice: { ko: '선택한 경비를 삭제할까요? 반복 경비라면 이후 자동 등록도 중단됩니다. 다른 날짜의 기존 기록은 남습니다.', zh: '删除所选费用？重复费用将停止后续自动登记，其他日期的已有记录保留。', en: 'Delete selected expenses? Future repeats will stop; existing entries on other dates remain.', ja: '選択経費を削除しますか？次回以降の繰り返しも停止し、他の日付の既存記録は残ります。' },
         cat_meals: { ko: '식비', zh: '餐费', en: 'Meals', ja: '食費' },
         cat_accommodation: { ko: '숙박비', zh: '住宿费', en: 'Accommodation', ja: '宿泊費' },
         cat_shipping: { ko: '배송비', zh: '运费', en: 'Shipping', ja: '配送料' },
@@ -357,6 +367,14 @@ const TRANSLATIONS = {
         product_template: { ko: '상품 업로드 양식', zh: '商品上传格式', en: 'Product Template', ja: '商品テンプレート' },
         order_template: { ko: '판매 업로드 양식', zh: '销售上传格式', en: 'Sales Template', ja: '販売テンプレート' },
         preview: { ko: '미리보기', zh: '预览', en: 'Preview', ja: 'プレビュー' },
+        preview_summary: { ko: '미리보기 요약', zh: '预览摘要', en: 'Preview Summary', ja: 'プレビュー概要' },
+        analysis_result: { ko: '분석 결과', zh: '分析结果', en: 'Analysis Result', ja: '分析結果' },
+        detected_sheets: { ko: '감지된 시트', zh: '检测到的工作表', en: 'Detected Sheets', ja: '検出されたシート' },
+        save_options: { ko: '저장 옵션', zh: '保存选项', en: 'Save Options', ja: '保存オプション' },
+        save_products: { ko: '상품만 저장', zh: '仅保存商品', en: 'Save Products Only', ja: '商品のみ保存' },
+        save_sales: { ko: '판매만 저장', zh: '仅保存销售', en: 'Save Sales Only', ja: '販売のみ保存' },
+        save_customers: { ko: '고객만 저장', zh: '仅保存客户', en: 'Save Customers Only', ja: '顧客のみ保存' },
+        save_all: { ko: '전체 저장', zh: '全部保存', en: 'Save All', ja: 'すべて保存' },
         save: { ko: '저장', zh: '保存', en: 'Save', ja: '保存' },
         product_upload: { ko: '상품 업로드', zh: '商品上传', en: 'Product Upload', ja: '商品アップロード' },
         order_upload: { ko: '판매 업로드', zh: '销售上传', en: 'Sales Upload', ja: '販売アップロード' },
@@ -399,7 +417,7 @@ const TRANSLATIONS = {
         no_file: { ko: '선택된 파일이 없습니다', zh: '未选择文件', en: 'No file selected', ja: 'ファイルが選択されていません' },
         save_data: { ko: '데이터 저장', zh: '保存数据', en: 'Save Data', ja: 'データ保存' },
         export_products: { ko: '상품 내보내기', zh: '导出商品', en: 'Export Products', ja: '商品エクスポート' },
-        export_orders: { ko: '구매 내보내기', zh: '导出购买', en: 'Export Purchases', ja: '購入エクスポート' },
+        export_orders: { ko: '판매 내보내기', zh: '导出销售', en: 'Export Sales', ja: '販売エクスポート' },
         export_customers: { ko: '고객 내보내기', zh: '导出客户', en: 'Export Customers', ja: '顧客エクスポート' },
         export_inventory: { ko: '재고 내보내기', zh: '导出库存', en: 'Export Inventory', ja: '在庫エクスポート' },
         export_expenses: { ko: '경비 내보내기', zh: '导出费用', en: 'Export Expenses', ja: '経費エクスポート' },
@@ -415,21 +433,21 @@ const TRANSLATIONS = {
         import_desc: { ko: 'Excel 파일에서 데이터를 가져와 등록합니다.', zh: '从Excel文件导入数据并注册。', en: 'Import data from Excel file and register.', ja: 'Excelファイルからデータをインポートして登録します。' },
         import_mode: { ko: '가져올 데이터 종류', zh: '导入数据类型', en: 'Import Data Type', ja: 'インポートデータ種類' },
         import_products: { ko: '상품 데이터', zh: '商品数据', en: 'Product Data', ja: '商品データ' },
-        import_orders: { ko: '구매 데이터', zh: '购买数据', en: 'Purchase Data', ja: '購入データ' },
+        import_orders: { ko: '판매 데이터', zh: '销售数据', en: 'Sales Data', ja: '販売データ' },
         import_customers: { ko: '고객 데이터', zh: '客户数据', en: 'Customer Data', ja: '顧客データ' },
         import_keywords: { ko: '키워드 데이터', zh: '关键词数据', en: 'Keyword Data', ja: 'キーワードデータ' },
         start_import: { ko: '가져오기 시작', zh: '开始导入', en: 'Start Import', ja: 'インポート開始' },
         guide: { ko: '사용 가이드', zh: '使用指南', en: 'User Guide', ja: '使用ガイド' },
         guide_text: { ko: '다음의 기능을 활용하여 데이터를 효율적으로 관리하세요.', zh: '利用以下功能高效管理数据。', en: 'Use the following features to manage data efficiently.', ja: '次の機能を活用してデータを効率的に管理しましょう。' },
         guide_products: { ko: '상품 내보내기: 전체 상품 데이터를 Excel 파일로 다운로드', zh: '导出商品：将全部商品数据下载为Excel文件', en: 'Export Products: Download all product data as Excel', ja: '商品エクスポート：全商品データをExcelファイルにダウンロード' },
-        guide_orders: { ko: '구매 내보내기: 전체 구매 데이터를 Excel 파일로 다운로드', zh: '导出购买：将全部购买数据下载为Excel文件', en: 'Export Purchases: Download all purchase data as Excel', ja: '購入エクスポート：全購入データをExcelファイルにダウンロード' },
+        guide_orders: { ko: '판매 내보내기: 전체 판매 데이터를 Excel 파일로 다운로드', zh: '导出销售：将全部销售数据下载为Excel文件', en: 'Export Sales: Download all sales data as Excel', ja: '販売エクスポート：全販売データをExcelファイルにダウンロード' },
         guide_customers: { ko: '고객 내보내기: 전체 고객 데이터를 Excel 파일로 다운로드', zh: '导出客户：将全部客户数据下载为Excel文件', en: 'Export Customers: Download all customer data as Excel', ja: '顧客エクスポート：全顧客データをExcelファイルにダウンロード' },
         guide_backup: { ko: '전체 백업: 모든 데이터를 하나의 Excel 파일로 백업', zh: '全部备份：将所有数据备份为一个Excel文件', en: 'Full Backup: Backup all data as one Excel file', ja: '全バックアップ：すべてのデータを1つのExcelファイルにバックアップ' },
         confirm_import_count: { ko: '개 항목을 가져오시겠습니까?', zh: '条数据将被导入。是否继续？', en: 'items will be imported. Continue?', ja: '件の項目をインポートしますか？' },
         template_download: { ko: '업로드용 엑셀 템플릿 다운로드', zh: '上传用Excel模板下载', en: 'Download Excel Templates for Upload', ja: 'アップロード用Excelテンプレートダウンロード' },
         template_desc: { ko: '아래 버튼을 눌러 원하는 데이터 유형의 템플릿을 받은 후, 예시처럼 데이터를 채워 업로드하세요.', zh: '点击下方按钮获取所需数据类型的模板，按照示例填写数据后上传。', en: 'Click the button below to get the template for the data type you need, fill in the data like the example, and upload.', ja: '下のボタンをクリックして必要なデータタイプのテンプレートを取得し、例のようにデータを記入してアップロードしてください。' },
         template_products: { ko: '상품 템플릿', zh: '商品模板', en: 'Product Template', ja: '商品テンプレート' },
-        template_orders: { ko: '구매 템플릿', zh: '购买模板', en: 'Purchase Template', ja: '購入テンプレート' },
+        template_orders: { ko: '판매 템플릿', zh: '销售模板', en: 'Sales Template', ja: '販売テンプレート' },
         template_customers: { ko: '고객 템플릿', zh: '客户模板', en: 'Customer Template', ja: '顧客テンプレート' },
         template_keywords: { ko: '키워드 템플릿', zh: '关键词模板', en: 'Keyword Template', ja: 'キーワードテンプレート' },
     },
@@ -442,6 +460,7 @@ const TRANSLATIONS = {
         language_en: { ko: '🇺🇸 English', zh: '🇺🇸 英语', en: '🇺🇸 English', ja: '🇺🇸 英語' },
         language_ja: { ko: '🇯🇵 日本語', zh: '🇯🇵 日语', en: '🇯🇵 Japanese', ja: '🇯🇵 日本語' },
         store_name: { ko: '매장명', zh: '店铺名', en: 'Store Name', ja: '店名' },
+        app_brand_name: { ko: '앱 브랜드명', zh: '应用品牌名', en: 'App Brand Name', ja: 'アプリブランド名' },
         store_subtitle: { ko: '부제목', zh: '副标题', en: 'Subtitle', ja: 'サブタイトル' },
         exchange_rate: { ko: '환율나눗수', zh: '汇率除数', en: 'Exchange Rate', ja: '為替レート' },
         price_multiplier: { ko: '판매가배수', zh: '售价倍数', en: 'Price Multiplier', ja: '価格倍数' },
@@ -591,6 +610,80 @@ const TRANSLATIONS = {
         items_reclassified: { ko: '개 상품이 자동분류 되었습니다!', zh: '个商品已自动分类！', en: 'items auto-classified!', ja: '件の商品が自動分類されました！' },
         out_of_stock: { ko: '재고없음', zh: '缺货', en: 'Out of Stock', ja: '在庫切れ' },
         ship_out_log: { ko: '출고', zh: '出货', en: 'Ship', ja: '出荷' },
+    },
+    members: {
+        // Access control
+        access_denied: { ko: '접근 권한 없음', zh: '无访问权限', en: 'Access Denied', ja: 'アクセス権限なし' },
+        owner_only_page: { ko: '이 화면은 매장 owner만 사용할 수 있습니다.', zh: '此页面仅限店主使用。', en: 'This page is only available to the store owner.', ja: 'この画面はオーナーのみ使用できます。' },
+        supabase_not_initialized: { ko: 'Supabase 연결이 초기화되지 않았습니다.', zh: 'Supabase连接未初始化。', en: 'Supabase connection not initialized.', ja: 'Supabase接続が初期化されていません。' },
+
+        // Page titles
+        member_invite_management: { ko: '직원/초대 관리', zh: '员工/邀请管理', en: 'Staff & Invites', ja: 'スタッフ/招待管理' },
+        member_list: { ko: '직원 목록', zh: '员工列表', en: 'Staff List', ja: 'スタッフ一覧' },
+        invite_code_generate: { ko: '초대 코드 생성', zh: '生成邀请码', en: 'Generate Invite Code', ja: '招待コード生成' },
+        invite_code_list: { ko: '초대 코드 목록', zh: '邀请码列表', en: 'Invite Codes', ja: '招待コード一覧' },
+
+        // Buttons
+        refresh: { ko: '새로고침', zh: '刷新', en: 'Refresh', ja: '更新' },
+        copy: { ko: '복사', zh: '复制', en: 'Copy', ja: 'コピー' },
+        deactivate: { ko: '비활성화', zh: '停用', en: 'Deactivate', ja: '無効化' },
+        cancel: { ko: '취소', zh: '取消', en: 'Cancel', ja: '取消' },
+        generate_invite_code: { ko: '초대 코드 생성', zh: '生成邀请码', en: 'Generate Code', ja: 'コード生成' },
+
+        // Form labels
+        role: { ko: '역할', zh: '角色', en: 'Role', ja: '役割' },
+        invite_email_optional: { ko: '초대 이메일 (선택)', zh: '邀请邮箱（可选）', en: 'Invite Email (Optional)', ja: '招待メール（任意）' },
+        expires_days_label: { ko: '만료일 (1~30일)', zh: '过期天数（1~30天）', en: 'Expires (1~30 days)', ja: '有効期限（1~30日）' },
+
+        // Table headers
+        name: { ko: '이름', zh: '姓名', en: 'Name', ja: '名前' },
+        email: { ko: '이메일', zh: '邮箱', en: 'Email', ja: 'メール' },
+        status: { ko: '상태', zh: '状态', en: 'Status', ja: '状態' },
+        joined_at: { ko: '가입일', zh: '加入日期', en: 'Joined', ja: '参加日' },
+        actions: { ko: '관리', zh: '管理', en: 'Actions', ja: '管理' },
+        invite_code: { ko: '초대 코드', zh: '邀请码', en: 'Invite Code', ja: '招待コード' },
+        created_at: { ko: '생성일', zh: '创建日期', en: 'Created', ja: '作成日' },
+        expires_at: { ko: '만료일', zh: '过期日期', en: 'Expires', ja: '有効期限' },
+
+        // Status
+        active: { ko: '활성', zh: '活跃', en: 'Active', ja: '有効' },
+        inactive: { ko: '비활성', zh: '停用', en: 'Inactive', ja: '無効' },
+
+        // Messages - success/error
+        loading: { ko: '로딩 중...', zh: '加载中...', en: 'Loading...', ja: '読み込み中...' },
+        no_members: { ko: '등록된 직원이 없습니다.', zh: '没有已注册的员工。', en: 'No staff registered.', ja: '登録されたスタッフはいません。' },
+        member_list_load_failed: { ko: '직원 목록을 불러올 수 없습니다', zh: '无法加载员工列表', en: 'Failed to load staff list', ja: 'スタッフ一覧を読み込めません' },
+        member_list_error: { ko: '멤버 목록 조회 실패', zh: '成员列表查询失败', en: 'Failed to list members', ja: 'メンバー一覧の取得に失敗' },
+
+        // Deactivate
+        confirm_deactivate_member: { ko: '이 직원을 비활성화하시겠습니까?', zh: '确定要停用此员工吗？', en: 'Deactivate this staff member?', ja: 'このスタッフを無効化しますか？' },
+        member_deactivated: { ko: '직원이 비활성화되었습니다.', zh: '员工已停用。', en: 'Staff member deactivated.', ja: 'スタッフが無効化されました。' },
+        deactivate_failed: { ko: '비활성화 실패', zh: '停用失败', en: 'Deactivation failed', ja: '無効化に失敗' },
+        member_id_required: { ko: '멤버 ID가 필요합니다.', zh: '需要成员ID。', en: 'Member ID required.', ja: 'メンバーIDが必要です。' },
+        member_deactivate_failed: { ko: '멤버 비활성화 실패', zh: '成员停用失败', en: 'Failed to deactivate member', ja: 'メンバーの無効化に失敗' },
+
+        // Invite code generation
+        owner_invite_not_allowed: { ko: 'owner 초대는 생성할 수 없습니다.', zh: '无法创建owner邀请。', en: 'Cannot create owner invites.', ja: 'オーナーの招待は作成できません。' },
+        invite_role_staff_manager_only: { ko: '초대 역할은 staff 또는 manager만 가능합니다.', zh: '仅限staff或manager角色。', en: 'Only staff or manager roles allowed.', ja: '招待役割はstaffまたはmanagerのみ可能です。' },
+        expires_days_range_error: { ko: '만료일은 1~30일 사이여야 합니다.', zh: '过期天数须在1~30天之间。', en: 'Expiry must be between 1~30 days.', ja: '有効期限は1~30日の間で指定してください。' },
+        invite_code_create_failed: { ko: '초대 코드 생성 실패', zh: '邀请码生成失败', en: 'Failed to generate invite code', ja: '招待コードの生成に失敗' },
+        invite_code_list_failed: { ko: '초대 코드 목록 조회 실패', zh: '邀请码列表查询失败', en: 'Failed to list invite codes', ja: '招待コード一覧の取得に失敗' },
+        creating: { ko: '생성 중...', zh: '生成中...', en: 'Creating...', ja: '作成中...' },
+        invite_code_created: { ko: '초대 코드가 생성되었습니다:', zh: '邀请码已生成：', en: 'Invite code generated:', ja: '招待コードが生成されました：' },
+        send_code_to_staff: { ko: '이 코드를 초대할 직원에게 전달하세요.', zh: '请将此码发送给要邀请的员工。', en: 'Share this code with the staff member.', ja: 'このコードを招待するスタッフに伝えてください。' },
+        create_failed: { ko: '생성 실패', zh: '生成失败', en: 'Creation failed', ja: '作成失敗' },
+        invite_code_copied: { ko: '초대 코드가 복사되었습니다.', zh: '邀请码已复制。', en: 'Invite code copied.', ja: '招待コードがコピーされました。' },
+
+        // Invite code list
+        no_invite_codes: { ko: '생성된 초대 코드가 없습니다.', zh: '没有生成的邀请码。', en: 'No invite codes generated.', ja: '生成された招待コードはありません。' },
+        invite_code_list_load_failed: { ko: '초대 코드 목록을 불러올 수 없습니다', zh: '无法加载邀请码列表', en: 'Failed to load invite codes', ja: '招待コード一覧を読み込めません' },
+
+        // Revoke invite
+        invite_id_required: { ko: '초대 ID가 필요합니다.', zh: '需要邀请ID。', en: 'Invite ID required.', ja: '招待IDが必要です。' },
+        confirm_revoke_invite: { ko: '이 초대 코드를 취소하시겠습니까?', zh: '确定要取消此邀请码吗？', en: 'Revoke this invite code?', ja: 'この招待コードを取り消しますか？' },
+        invite_code_revoked: { ko: '초대 코드가 취소되었습니다.', zh: '邀请码已取消。', en: 'Invite code revoked.', ja: '招待コードが取り消されました。' },
+        revoke_failed: { ko: '취소 실패', zh: '取消失败', en: 'Revoke failed', ja: '取り消し失敗' },
+        invite_code_revoke_failed: { ko: '초대 코드 취소 실패', zh: '邀请码取消失败', en: 'Failed to revoke invite code', ja: '招待コードの取り消しに失敗' },
     }
 };
 
@@ -635,7 +728,7 @@ function updateAllTranslations() {
     });
     // store name/subtitle
     if (typeof DB !== 'undefined') {
-        const storeName = DB.getSetting('store_name') || 'LES SOUL';
+        const storeName = DB.getSetting('store_name') || 'LESOUL';
         const storeSubtitle = DB.getSetting('store_subtitle') || {
             ko: '매장 관리', zh: '店铺管理', en: 'Store Management', ja: '店舗管理'
         };

@@ -5,7 +5,7 @@ const Customers = {
         search: '',
         sortBy: 'total_amount',
         sortOrder: 'desc',
-        year: 2026,
+        year: new Date().getFullYear(),
         month: null,
         selected: new Set(),
         editingCustomerId: null,
@@ -20,6 +20,32 @@ const Customers = {
         this.recalculateAll();
         this.applyFilters();
         this.state.loaded = true;
+    },
+
+    async loadAsync() {
+        try {
+            const ordersSource = DB.getOrdersDataSource();
+            const isRemote = ordersSource && ordersSource.name === 'SupabaseOrdersDataSource';
+            if (isRemote) {
+                const client = window.LESOULSupabase && window.LESOULSupabase.getClient();
+                const storeId = window.LESOULAppBootstrap?.getContext?.()?.activeMembership?.storeId;
+                if (!client || !storeId) throw new Error('고객 원격 연결 정보가 없습니다.');
+                const response = await client.from('customers')
+                    .select('*')
+                    .eq('store_id', storeId)
+                    .is('deleted_at', null)
+                    .order('name', { ascending: true });
+                if (response.error) throw new Error(response.error.message || '고객 조회 실패');
+                this.state.customers = response.data || [];
+                this.applyFilters();
+                this.state.loaded = true;
+                return;
+            }
+        } catch (e) {
+            console.error('Customers.loadAsync failed:', (e.message || '').slice(0, 120));
+            throw e;
+        }
+        this.load();
     },
 
     recalculateAll() {
@@ -101,13 +127,16 @@ const Customers = {
                 if (!ym) return false;
                 return ym.year === this.state.year && ym.month === this.state.month;
             });
-            list = list.filter(c => {
-                const nameLower = (c.name || '').toLowerCase();
-                return orders.some(o => {
-                    const oName = (o.customer_name || '').toLowerCase();
-                    return oName === nameLower || String(o.customer_id) === String(c.id);
+            // 주문 데이터가 있는 경우에만 월별 필터 적용, 없으면 전체 고객 표시
+            if (orders.length > 0) {
+                list = list.filter(c => {
+                    const nameLower = (c.name || '').toLowerCase();
+                    return orders.some(o => {
+                        const oName = (o.customer_name || '').toLowerCase();
+                        return oName === nameLower || String(o.customer_id) === String(c.id);
+                    });
                 });
-            });
+            }
             list = list.map(c => {
                 const nameLower = (c.name || '').toLowerCase();
                 const mOrders = orders.filter(o => {
@@ -259,6 +288,9 @@ const Customers = {
                         <h2><i class="fas fa-users"></i> ${t('customers', 'title')}</h2>
                     </div>
                     <div class="action-bar-right">
+                        <a href="#/smart-import?target=customers" class="btn btn-outline-primary">
+                            <i class="fas fa-upload"></i> ${t('excel', 'smart_import_short') || '가져오기'}
+                        </a>
                         <button class="btn btn-secondary" onclick="Customers.cleanupDuplicates()">
                             <i class="fas fa-broom"></i> ${t('customers', 'cleanup_duplicates')}
                         </button>
@@ -343,10 +375,6 @@ const Customers = {
             <div class="card">
                 <div class="action-bar">
                     <div class="action-bar-left">
-                        <label class="checkbox-wrapper">
-                            <input type="checkbox" class="select-all-cb" data-target="customers">
-                            ${t('products', 'select_all')}
-                        </label>
                         <button class="btn btn-sm btn-danger" onclick="Customers.batchDelete()">
                             <i class="fas fa-trash"></i> ${t('products', 'delete')}
                         </button>
@@ -361,7 +389,7 @@ const Customers = {
                 <table class="table">
                     <thead>
                         <tr>
-                            <th style="width:40px;"><input type="checkbox" class="select-all-cb" data-target="customers"></th>
+                            <th style="width:40px;"><input type="checkbox" class="select-all-cb" data-target="customers" ${list.length > 0 && list.every(c => this.state.selected.has(String(c.id))) ? 'checked' : ''}></th>
                             <th>${t('customers', 'avatar') || ''}</th>
                             <th onclick="Customers.sort('name')" class="${this.state.sortBy === 'name' ? 'sort-active' : ''}">
                                 ${t('customers', 'name')}
@@ -386,7 +414,7 @@ const Customers = {
                 const isEditing = String(this.state.editingCustomerId) === String(c.id);
                 html += `
                     <tr ${isEditing ? 'style="background:#eef3ff;"' : ''}>
-                        <td><input type="checkbox" class="row-checkbox" data-id="${c.id}" data-target="customers" ${this.state.selected.has(Number(c.id)) ? 'checked' : ''}></td>
+                        <td><input type="checkbox" class="row-checkbox" data-id="${c.id}" data-target="customers" ${this.state.selected.has(String(c.id)) ? 'checked' : ''}></td>
                         <td>
                             <div style="width:36px; height:36px; border-radius:50%; background:#667eea; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:bold; overflow:hidden;">
                                 ${c.avatar_url ? `<img src="${c.avatar_url}" style="width:100%; height:100%; object-fit:cover;">` : (c.name || '?').charAt(0)}
@@ -400,7 +428,7 @@ const Customers = {
                         <td>
                             <a href="#/customers/${c.id}" class="btn btn-sm btn-info"><i class="fas fa-eye"></i></a>
                             <button class="btn btn-sm ${isEditing ? 'btn-warning' : 'btn-secondary'}" onclick="Customers.toggleEditCustomer('${c.id}')"><i class="fas fa-edit"></i></button>
-                            <button class="btn btn-sm btn-danger" onclick="Customers.delete(${c.id})"><i class="fas fa-trash"></i></button>
+                            <button class="btn btn-sm btn-danger" onclick="Customers.delete('${c.id}')"><i class="fas fa-trash"></i></button>
                         </td>
                     </tr>
                 `;
@@ -449,6 +477,11 @@ const Customers = {
         return html;
     },
 
+    async renderListAsync() {
+        await this.loadAsync();
+        return this.renderList();
+    },
+
     _renderQuarterCard(startMonth, endMonth, topList, rankBadge, fmtCN, fmtKR, currency, currencyKR) {
         const quarterNum = Math.ceil(endMonth / 3);
         return `
@@ -475,9 +508,19 @@ const Customers = {
 
     yearOptions() {
         let html = '';
-        for (let y = 2026; y <= 2030; y++) {
+        // 데이터 기반 year 옵션 (주문 날짜에서 추출)
+        const dataYears = new Set();
+        const orders = DB.getOrders();
+        orders.forEach(o => {
+            const ym = this._extractYearMonth(o.order_date || o.created_at);
+            if (ym && ym.year >= 2025) dataYears.add(ym.year);
+        });
+        // 2025~2030 고정 범위와 데이터 year 병합
+        const years = new Set([2025, 2026, 2027, ...dataYears]);
+        const sorted = [...years].filter(y => y >= 2025).sort((a, b) => b - a);
+        sorted.forEach(y => {
             html += `<option value="${y}" ${this.state.year === y ? 'selected' : ''}>${y}${t('common', 'year_suffix')}</option>`;
-        }
+        });
         return html;
     },
 
@@ -506,9 +549,11 @@ const Customers = {
     searchTimer: null,
 
     setSearch(val) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
         this.state.search = val;
         if (this.searchTimer) clearTimeout(this.searchTimer);
         this.searchTimer = setTimeout(() => {
+            if (!isCurrentPage()) return;
             this.applyFilters();
             App.renderPage();
         }, 300);
@@ -525,23 +570,23 @@ const Customers = {
     },
 
     toggleSelect(id) {
-        const numId = Number(id);
-        if (this.state.selected.has(numId)) {
-            this.state.selected.delete(numId);
+        const customerId = String(id);
+        if (this.state.selected.has(customerId)) {
+            this.state.selected.delete(customerId);
         } else {
-            this.state.selected.add(numId);
+            this.state.selected.add(customerId);
         }
         App.renderPage();
     },
 
     toggleSelectAll() {
         const total = this.state.filtered.length;
-        const selectedCount = this.state.filtered.filter(c => this.state.selected.has(Number(c.id))).length;
+        const selectedCount = this.state.filtered.filter(c => this.state.selected.has(String(c.id))).length;
         if (selectedCount === total) {
             this.state.selected.clear();
         } else {
             this.state.selected.clear();
-            this.state.filtered.forEach(c => this.state.selected.add(Number(c.id)));
+            this.state.filtered.forEach(c => this.state.selected.add(String(c.id)));
         }
         App.renderPage();
     },
@@ -552,7 +597,7 @@ const Customers = {
             return;
         }
         if (!confirm(this.state.selected.size + t('common', 'confirm_delete_items'))) return;
-        const customers = DB.getCustomers().filter(c => !this.state.selected.has(c.id));
+        const customers = DB.getCustomers().filter(c => !this.state.selected.has(String(c.id)));
         DB.setCustomers(customers);
         this.state.selected.clear();
         App.flash(t('common', 'delete') + '!', 'success');
@@ -599,11 +644,34 @@ const Customers = {
         return { name: t('customers', 'level_normal'), class: 'pending' };
     },
 
-    delete(id) {
+    async delete(id) {
         if (!confirm(t('common', 'confirm_delete') + '?')) return;
-        DB.deleteCustomer(id);
-        App.flash(t('common', 'delete') + '!', 'success');
-        App.render();
+        try {
+            const ordersSource = DB.getOrdersDataSource();
+            const isRemote = ordersSource && ordersSource.name === 'SupabaseOrdersDataSource';
+            if (isRemote) {
+                const client = window.LESOULSupabase && window.LESOULSupabase.getClient();
+                const storeId = window.LESOULAppBootstrap?.getContext?.()?.activeMembership?.storeId;
+                if (!client || !storeId) throw new Error('고객 원격 연결 정보가 없습니다.');
+                const response = await client.rpc('soft_delete_customer', {
+                    p_store_id: storeId,
+                    p_customer_id: id
+                });
+                if (response.error) throw new Error(response.error.message || '고객 삭제 실패');
+                if (response.data !== true) {
+                    throw new Error('삭제할 고객을 찾지 못했거나 삭제 권한이 없습니다.');
+                }
+                this.state.customers = this.state.customers.filter(c => String(c.id) !== String(id));
+                this.applyFilters();
+            } else {
+                DB.deleteCustomer(Number(id));
+            }
+            App.flash(t('common', 'delete') + '!', 'success');
+            App.render();
+        } catch (e) {
+            console.error('Customer delete failed:', (e.message || '').slice(0, 160));
+            App.flash((e.message || '고객 삭제 실패'), 'error');
+        }
     },
 
     toggleEditCustomer(id) {
@@ -1064,12 +1132,14 @@ const Customers = {
     },
 
     handleDetailAvatarChange(event, id) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
         const file = event.target.files[0];
         if (!file) return;
         const reader = new FileReader();
         reader.onload = (e) => {
             const dataUrl = e.target.result;
             DB.updateCustomer(Number(id), { avatar_url: dataUrl });
+            if (!isCurrentPage()) return;
             const avatarEl = document.getElementById('customerAvatarImg');
             if (avatarEl) {
                 if (avatarEl.tagName === 'IMG') {
@@ -1183,10 +1253,12 @@ const Customers = {
     },
 
     handleAvatarChange(event) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
         const file = event.target.files[0];
         if (!file) return;
         const reader = new FileReader();
         reader.onload = (e) => {
+            if (!isCurrentPage()) return;
             const dataUrl = e.target.result;
             document.getElementById('avatarUrl').value = dataUrl;
             const preview = document.getElementById('avatarPreview');

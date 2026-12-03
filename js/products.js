@@ -5,24 +5,145 @@ const Products = {
         search: '',
         sortBy: 'brand',
         sortOrder: 'asc',
-        stockYear: 2026,
-        stockMonth: new Date().getMonth() + 1,
+        stockYear: 0,
+        stockMonth: 0,
         selected: new Set(),
         editingId: null,
         loaded: false
     },
 
-    load() {
-        this.state.products = DB.getProducts();
-        this.autoClassifyAll();
+    /**
+     * Products read path (3-5B).
+     * async boundary에 맞춰 DB.getProductsAsync()를 우선 사용하고,
+     * 구버전 DB(또는 helper 미지원 환경)에서는 기존 sync DB.getProducts()로 fallback한다.
+     * 렌더링 결과는 기존과 동일하다.
+     *
+     * BLOCKER-FIX-2: remote mode에서 autoClassifyAll()이 localStorage(DB.getProducts())를
+     * 읽어 remote 데이터를 덮어쓰지 않도록 remote mode에서는 autoClassifyAll()을 건너뛴다.
+     *
+     * @returns {Promise<void>}
+     */
+    async load() {
+        const isRemote = this.isRemoteProductsMode();
+        if (typeof DB.getProductsAsync === 'function') {
+            this.state.products = await DB.getProductsAsync();
+        } else {
+            this.state.products = DB.getProducts();
+        }
+        if (!isRemote) {
+            this.autoClassifyAll();
+        }
         this.applyFilters();
         this.state.loaded = true;
+    },
+
+    /**
+     * BLOCKER-FIX-2: Remote mode 감지 helper.
+     * DB.getProductsDataSource().name이 'SupabaseProductsDataSource'이면 true.
+     * @returns {boolean}
+     */
+    isRemoteProductsMode() {
+        try {
+            const ds = DB.getProductsDataSource();
+            return ds && ds.name === 'SupabaseProductsDataSource';
+        } catch (e) {
+            return false;
+        }
+    },
+
+    // BLOCKER-FIX-5: Product identity helpers
+
+    /**
+     * 상품 객체에서 안전한 action key (string)를 반환한다.
+     * 우선순위: remote_id > legacy_id > id
+     * @param {Object} product
+     * @returns {string} 빈 문자열이면 identity 없음
+     */
+    _getProductActionKey(product) {
+        if (!product) return '';
+        if (product.remote_id) return String(product.remote_id);
+        if (Number.isFinite(Number(product.legacy_id)) && Number(product.legacy_id) > 0) return String(product.legacy_id);
+        if (Number.isFinite(Number(product.id)) && Number(product.id) > 0) return String(product.id);
+        return '';
+    },
+
+    /**
+     * action key로 this.state.products에서 상품을 찾는다.
+     * 우선순위: remote_id > legacy_id > id
+     * @param {string} key
+     * @returns {Object|null}
+     */
+    _findProductByActionKey(key) {
+        if (!key || !this.state.products) return null;
+        // Try remote_id (UUID) first
+        const byRemoteId = this.state.products.find(p => String(p.remote_id) === key);
+        if (byRemoteId) return byRemoteId;
+        // Try legacy_id and id
+        const numericKey = Number(key);
+        if (Number.isFinite(numericKey) && numericKey > 0) {
+            const byLegacyId = this.state.products.find(p => Number(p.legacy_id) === numericKey);
+            if (byLegacyId) return byLegacyId;
+            const byId = this.state.products.find(p => Number(p.id) === numericKey);
+            if (byId) return byId;
+        }
+        // Try direct string match
+        return this.state.products.find(p =>
+            String(p.id) === key ||
+            String(p.legacy_id) === key
+        ) || null;
+    },
+
+    /**
+     * 상품의 delete target을 반환한다.
+     * @param {Object} product
+     * @returns {Object} { type: 'legacy_id'|'remote_id'|'invalid', value, reason? }
+     */
+    _getProductDeleteTarget(product) {
+        if (!product) return { type: 'invalid', value: null, reason: 'PRODUCT_NOT_FOUND' };
+        const isRemote = this.isRemoteProductsMode();
+        if (isRemote) {
+            // BLOCKER-FIX-6: remote_id 우선 (uuid). remote_id = products.id = product.remote_id
+            // SupabaseProductsDataSource.deleteProduct는 uuid를 감지하여 soft_delete_product_by_id RPC 호출
+            if (product.remote_id) {
+                return { type: 'remote_id', value: product.remote_id };
+            }
+            const legacyId = product.legacy_id != null ? Number(product.legacy_id) : null;
+            if (Number.isFinite(legacyId) && legacyId > 0) {
+                return { type: 'legacy_id', value: legacyId };
+            }
+            return { type: 'invalid', value: null, reason: 'MISSING_DELETE_ID' };
+        }
+        // Local mode: numeric id
+        const localId = product.id != null ? Number(product.id) : null;
+        if (Number.isFinite(localId) && localId > 0) {
+            return { type: 'legacy_id', value: localId };
+        }
+        return { type: 'invalid', value: null, reason: 'MISSING_LOCAL_ID' };
+    },
+
+    /** UUID 삭제 RPC가 아직 배포되지 않은 환경에서는 legacy_id로 안전하게 재시도한다. */
+    async _deleteProductWithFallback(product) {
+        const target = this._getProductDeleteTarget(product);
+        if (target.type === 'invalid') throw new Error(target.reason || 'MISSING_DELETE_ID');
+        try {
+            await DB.deleteProductAsync(target.value);
+            return target.type;
+        } catch (primaryError) {
+            const legacyId = product && Number(product.legacy_id);
+            if (target.type === 'remote_id' && Number.isFinite(legacyId) && legacyId > 0) {
+                await DB.deleteProductAsync(legacyId);
+                return 'legacy_id';
+            }
+            throw primaryError;
+        }
     },
 
     // 모든 상품에 대해 분류키워드 자동 적용
     // - DB에 저장된 분류값이 있으면 그대로 사용
     // - 없으면 original_title로 실시간 분류하여 DB에 저장
+    // BLOCKER-FIX-2: remote mode에서는 localStorage(DB.getProducts()) 읽기/쓰기를 절대 수행하지 않는다.
     autoClassifyAll() {
+        if (this.isRemoteProductsMode()) return;
         const allProducts = DB.getProducts();
         let updated = false;
         allProducts.forEach(p => {
@@ -50,10 +171,10 @@ const Products = {
     applyFilters() {
         let list = [...this.state.products];
         if (this.state.stockYear) {
-            list = list.filter(p => p.stock_year === this.state.stockYear);
+            list = list.filter(p => Number(p.stock_year) === Number(this.state.stockYear));
         }
         if (this.state.stockMonth) {
-            list = list.filter(p => p.stock_month === this.state.stockMonth);
+            list = list.filter(p => Number(p.stock_month) === Number(this.state.stockMonth));
         }
         if (this.state.search) {
             const s = this.state.search.toLowerCase();
@@ -86,14 +207,58 @@ const Products = {
         this.state.filtered = list;
     },
 
-    renderList() {
+    /**
+     * Products renderList (3-5B).
+     * load()가 async이므로 Promise를 반환한다.
+     * App.renderPage는 반환된 Promise를 안전하게 처리한다.
+     * @returns {Promise<string>} HTML 문자열
+     */
+    async renderList() {
         if (!this.state.loaded) {
-            this.load();
+            await this.load();
         } else {
             this.applyFilters();
         }
         const list = this.state.filtered;
-        const totalStock = list.reduce((sum, p) => sum + (p.current_stock || 0), 0);
+
+        // UI dedupe: identity key 기준으로 하나의 row만 표시, current_stock 합산
+        const identityMap = new Map();
+        const duplicateGroups = [];
+        for (const p of list) {
+            const key = (typeof ExcelManager !== 'undefined' && ExcelManager.getProductIdentityKey)
+                ? ExcelManager.getProductIdentityKey(p)
+                : [p.brand, p.original_title, p.color, p.size, p.korea_cost, p.stock_year, p.stock_month].map(v => String(v || '').trim().toLowerCase()).join('|');
+            if (identityMap.has(key)) {
+                const existing = identityMap.get(key);
+                existing.displayStock += (p.current_stock || 0);
+                existing.duplicateCount++;
+                if (existing.duplicateCount === 2) {
+                    duplicateGroups.push(key);
+                }
+            } else {
+                identityMap.set(key, {
+                    product: p,
+                    displayStock: p.current_stock || 0,
+                    duplicateCount: 1
+                });
+            }
+        }
+        const dedupedList = Array.from(identityMap.values());
+        const totalStock = dedupedList.reduce((sum, entry) => sum + entry.displayStock, 0);
+
+        // Duplicate summary
+        window.__PRODUCT_LIST_DEDUPE_SUMMARY = {
+            totalRawRows: list.length,
+            dedupedRows: dedupedList.length,
+            duplicateGroupCount: duplicateGroups.length,
+            duplicateGroups,
+            hasDuplicates: duplicateGroups.length > 0
+        };
+
+        // BLOCKER-FIX-4: 현재 필터 정보 표시
+        const filterYear = this.state.stockYear;
+        const filterMonth = this.state.stockMonth;
+        const filterText = filterYear > 0 && filterMonth > 0 ? `${filterYear}년 ${filterMonth}월` : filterYear > 0 ? `${filterYear}년` : filterMonth > 0 ? `${filterMonth}월` : '전체';
         let html = `
             <div class="card">
                 <div class="action-bar">
@@ -101,15 +266,25 @@ const Products = {
                         <h2><i class="fas fa-tshirt"></i> ${t('products', 'title')}</h2>
                     </div>
                     <div class="action-bar-right">
+                        <a href="#/smart-import?target=products" class="btn btn-outline-primary">
+                            <i class="fas fa-upload"></i> ${t('excel', 'smart_import_short') || '가져오기'}
+                        </a>
                         <a href="#/products/add" class="btn btn-primary">
                             <i class="fas fa-plus"></i> ${t('products', 'add')}
                         </a>
                     </div>
                 </div>
+                ${duplicateGroups.length > 0 ? `<div class="info-box" style="background:#fff8e1; border:1px solid #f0ad4e; margin-bottom:1rem;">
+                    <i class="fas fa-exclamation-triangle" style="color:#f0ad4e;"></i>
+                    중복 상품 그룹이 ${duplicateGroups.length}개 있습니다. 목록에는 병합 표시됩니다. 정리 기능이 필요합니다.
+                    <small class="text-muted">(원본 ${list.length}행 → 병합 ${dedupedList.length}행)</small>
+                </div>` : ''}
                 <div class="stats-grid">
                     <div class="stat-card">
                         <div class="stat-label">${t('products', 'total_count')}</div>
-                        <div class="stat-value">${list.length}</div>
+                        <div class="stat-value">${dedupedList.length} / ${this.state.products.length}</div>
+                        <div class="text-muted" style="font-size:0.7rem; margin-top:0.15rem;">${t('products', 'displayed_vs_total')}</div>
+                        <div class="text-muted" style="font-size:0.7rem; margin-top:0.1rem;">현재 필터: ${filterText}</div>
                         <i class="fas fa-tshirt stat-icon"></i>
                     </div>
                     <div class="stat-card">
@@ -139,10 +314,6 @@ const Products = {
                 </div>
                 <div class="action-bar">
                     <div class="action-bar-left">
-                        <label class="checkbox-wrapper">
-                            <input type="checkbox" class="select-all-cb" data-target="products">
-                            ${t('products', 'select_all')}
-                        </label>
                         <button class="btn btn-sm btn-info" onclick="Products.batchReclassify()">
                             <i class="fas fa-magic"></i> ${t('products', 'batch_reclassify')}
                         </button>
@@ -155,7 +326,7 @@ const Products = {
                     </div>
                 </div>
         `;
-        if (list.length === 0) {
+        if (dedupedList.length === 0) {
             html += `
                 <div class="empty-state">
                     <i class="fas fa-tshirt"></i>
@@ -168,7 +339,7 @@ const Products = {
                 <table class="table">
                     <thead>
                         <tr>
-                            <th style="width:40px;"><input type="checkbox" class="select-all-cb" data-target="products"></th>
+                            <th style="width:40px;"><input type="checkbox" class="select-all-cb" data-target="products" ${list.length > 0 && list.every(p => this.state.selected.has(this._getProductActionKey(p))) ? 'checked' : ''}></th>
                             <th>${t('common', 'image')}</th>
                             <th onclick="Products.sort('brand')" class="${this.state.sortBy === 'brand' ? 'sort-active' : ''}">
                                 ${t('products', 'brand')}
@@ -179,11 +350,10 @@ const Products = {
                             <th>${t('products', 'color')}</th>
                             <th>${t('products', 'size')}</th>
                             <th onclick="Products.sort('korea_cost')" class="${this.state.sortBy === 'korea_cost' ? 'sort-active' : ''}">
-                                ${t('products', 'korea_cost')}
-                                <i class="fas fa-sort-${this.state.sortOrder === 'asc' ? 'up' : 'down'}"></i>
-                            </th>
-                            <th>${t('products', 'base_price')}</th>
-                            <th onclick="Products.sort('current_stock')" class="${this.state.sortBy === 'current_stock' ? 'sort-active' : ''}">
+                            ${t('products', 'korea_cost')}
+                            <i class="fas fa-sort-${this.state.sortOrder === 'asc' ? 'up' : 'down'}"></i>
+                        </th>
+                        <th onclick="Products.sort('current_stock')" class="${this.state.sortBy === 'current_stock' ? 'sort-active' : ''}">
                                 ${t('inventory', 'stock')}
                                 <i class="fas fa-sort-${this.state.sortOrder === 'asc' ? 'up' : 'down'}"></i>
                             </th>
@@ -192,35 +362,39 @@ const Products = {
                     </thead>
                     <tbody>
             `;
-            list.forEach(p => {
-                const available = (p.current_stock || 0) - (p.reserved_stock || 0);
+            dedupedList.forEach(({ product: p, displayStock, duplicateCount }) => {
+                const available = displayStock - (p.reserved_stock || 0);
                 const stockStatus = available <= 0 ? 'text-danger' : available <= 5 ? 'text-warning' : '';
-                // 분류키워드 자동 적용 결과
                 const classified = ClassificationService.classifyProduct(p);
                 const categoryClass = p.category ? 'classification-badge category' : 'classification-badge unclassified';
                 const colorClass = p.color ? 'classification-badge color' : 'classification-badge unclassified';
                 const sizeClass = p.size ? 'classification-badge size' : 'classification-badge unclassified';
                 const tooltipInfo = classified._source === 'computed' ? ` (${t('common', 'auto_classified')})` : '';
+                const actionKey = Products._getProductActionKey(p);
+                const actionArg = JSON.stringify(actionKey);
+                const deleteTarget = Products._getProductDeleteTarget(p);
+                const canDelete = deleteTarget.type === 'legacy_id' || deleteTarget.type === 'remote_id';
+                const deleteDisabledAttr = canDelete ? '' : 'disabled title="삭제 불가: ' + deleteTarget.reason + '"';
+                const dupBadge = duplicateCount > 1 ? ` <span style="background:#f0ad4e;color:#fff;font-size:0.65rem;padding:1px 4px;border-radius:3px;" title="동일 상품 ${duplicateCount}개 병합">×${duplicateCount}</span>` : '';
                 html += `
                     <tr>
-                        <td><input type="checkbox" class="row-checkbox" data-id="${p.id}" data-target="products" ${this.state.selected.has(Number(p.id)) ? 'checked' : ''}></td>
+                        <td><input type="checkbox" class="row-checkbox" data-id="${actionKey}" data-target="products" ${this.state.selected.has(actionKey) ? 'checked' : ''}></td>
                         <td>${p.image ? `<img src="${p.image}" class="product-thumb">` : '-'}</td>
                         <td><strong>${p.brand || '-'}</strong></td>
-                        <td>${p.original_title || '-'}</td>
+                        <td>${p.original_title || '-'}${dupBadge}</td>
                         <td><span class="${categoryClass}" title="${p.category || '-'}${tooltipInfo}">${p.category || (classified.category || '-')}</span></td>
                         <td><span class="${colorClass}" title="${p.color || '-'}${tooltipInfo}">${p.color || (classified.color || '-')}</span></td>
                         <td><span class="${sizeClass}" title="${p.size || '-'}${tooltipInfo}">${p.size || (classified.size || '-')}</span></td>
                         <td>${(p.korea_cost || 0).toLocaleString()} ${t('common', 'currency_kr')}</td>
-                        <td class="font-bold">${(p.china_base_price || 0).toLocaleString()} ${t('common', 'currency')}</td>
-                        <td class="${stockStatus}">${available} / ${p.current_stock || 0}</td>
+                    <td class="${stockStatus}">${available} / ${displayStock}</td>
                         <td>
-                            <button class="btn btn-sm btn-info" onclick="Products.reclassify(${p.id})" title="${t('common', 'reclassify')}">
+                            <button class="btn btn-sm btn-info" onclick='Products.reclassify(${actionArg})' title="${t('common', 'reclassify')}">
                                 <i class="fas fa-magic"></i>
                             </button>
-                            <a href="#/products/${p.id}/edit" class="btn btn-sm btn-secondary">
+                            <button type="button" class="btn btn-sm btn-secondary" onclick='Products.editProduct(${actionArg})' title="${t('products', 'edit')}">
                                 <i class="fas fa-edit"></i>
-                            </a>
-                            <button class="btn btn-sm btn-danger" onclick="Products.delete(${p.id})">
+                            </button>
+                            <button class="btn btn-sm btn-danger" onclick='Products.delete(${actionArg})' ${deleteDisabledAttr}>
                                 <i class="fas fa-trash"></i>
                             </button>
                         </td>
@@ -234,37 +408,52 @@ const Products = {
     },
 
     yearOptions() {
-        let html = '';
-        for (let y = 2026; y <= 2030; y++) {
-            html += `<option value="${y}" ${this.state.stockYear === y ? 'selected' : ''}>${y}${t('common', 'year_suffix')}</option>`;
-        }
+        let html = `<option value="0" ${Number(this.state.stockYear) === 0 ? 'selected' : ''}>전체</option>`;
+        // 데이터 기반 year 옵션
+        const dataYears = new Set();
+        this.state.products.forEach(p => {
+            const year = Number(p.stock_year);
+            if (Number.isInteger(year) && year > 0) dataYears.add(year);
+        });
+        // 2025~2030 고정 범위와 데이터 year 병합
+        const years = new Set([2025, 2026, 2027, ...dataYears]);
+        const sorted = [...years].filter(y => y >= 2025).sort((a, b) => b - a);
+        sorted.forEach(y => {
+            html += `<option value="${y}" ${Number(this.state.stockYear) === y ? 'selected' : ''}>${y}${t('common', 'year_suffix')}</option>`;
+        });
         return html;
     },
 
     monthOptions() {
-        let html = '';
+        let html = `<option value="0" ${Number(this.state.stockMonth) === 0 ? 'selected' : ''}>${t('common', 'all') || '전체'}</option>`;
         for (let m = 1; m <= 12; m++) {
-            html += `<option value="${m}" ${this.state.stockMonth === m ? 'selected' : ''}>${m}${t('common', 'month_suffix')}</option>`;
+            html += `<option value="${m}" ${Number(this.state.stockMonth) === m ? 'selected' : ''}>${m}${t('common', 'month_suffix')}</option>`;
         }
         return html;
     },
 
     setYear(val) {
-        this.state.stockYear = parseInt(val);
-        App.render();
+        const year = Number.parseInt(val, 10);
+        this.state.stockYear = Number.isInteger(year) && year > 0 ? year : 0;
+        this.applyFilters();
+        App.renderPage();
     },
 
     setMonth(val) {
-        this.state.stockMonth = parseInt(val);
-        App.render();
+        const month = Number.parseInt(val, 10);
+        this.state.stockMonth = Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0;
+        this.applyFilters();
+        App.renderPage();
     },
 
     searchTimer: null,
 
     setSearch(val) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
         this.state.search = val;
         if (this.searchTimer) clearTimeout(this.searchTimer);
         this.searchTimer = setTimeout(() => {
+            if (!isCurrentPage()) return;
             this.applyFilters();
             App.renderPage();
         }, 300);
@@ -281,111 +470,305 @@ const Products = {
     },
 
     toggleSelect(id) {
-        const numId = Number(id);
-        if (this.state.selected.has(numId)) {
-            this.state.selected.delete(numId);
+        const key = String(id);
+        if (this.state.selected.has(key)) {
+            this.state.selected.delete(key);
         } else {
-            this.state.selected.add(numId);
+            this.state.selected.add(key);
         }
         App.renderPage();
     },
 
     toggleSelectAll() {
         const total = this.state.filtered.length;
-        const selectedCount = this.state.filtered.filter(p => this.state.selected.has(Number(p.id))).length;
+        const selectedCount = this.state.filtered.filter(p => {
+            const key = this._getProductActionKey(p);
+            return this.state.selected.has(key);
+        }).length;
         if (selectedCount === total) {
             this.state.selected.clear();
         } else {
             this.state.selected.clear();
-            this.state.filtered.forEach(p => this.state.selected.add(Number(p.id)));
+            this.state.filtered.forEach(p => {
+                const key = this._getProductActionKey(p);
+                if (key) this.state.selected.add(key);
+            });
         }
         App.renderPage();
     },
 
-    batchReclassify() {
+    async batchReclassify() {
         if (this.state.selected.size === 0) {
             App.flash(t('common', 'please_select'), 'warning');
             return;
         }
         if (!confirm(this.state.selected.size + t('common', 'confirm_reclassify_items'))) return;
-        const products = DB.getProducts();
-        let count = 0;
-        products.forEach(p => {
-            if (this.state.selected.has(p.id)) {
-                if (!p.original_title) return;
-                const result = ClassificationService.classify(p.original_title);
-                p.category = result.category || '';
-                p.color = result.color || '';
-                p.size = result.size || '';
-                p.material = result.material || '';
-                p.updated_at = new Date().toISOString();
-                count++;
+        const isRemote = this.isRemoteProductsMode();
+        const selectedKeys = Array.from(this.state.selected);
+        let successCount = 0;
+        let failCount = 0;
+        for (const key of selectedKeys) {
+            // BLOCKER-FIX-5: _findProductByActionKey로 찾기
+            const product = this._findProductByActionKey(key);
+            if (!product || !product.original_title) { failCount++; continue; }
+            try {
+                const result = ClassificationService.classify(product.original_title);
+                const updatePayload = {
+                    category: result.category || '',
+                    color: result.color || '',
+                    size: result.size || '',
+                    material: result.material || '',
+                    updated_at: new Date().toISOString()
+                };
+                const deleteTarget = this._getProductDeleteTarget(product);
+                if (deleteTarget.type === 'legacy_id') {
+                    updatePayload.legacy_id = deleteTarget.value;
+                    await DB.updateProductAsync(deleteTarget.value, updatePayload);
+                } else {
+                    failCount++;
+                    continue;
+                }
+                Object.assign(product, updatePayload);
+                successCount++;
+            } catch (e) {
+                failCount++;
             }
-        });
-        DB.setProducts(products);
-        this.state.products = products;
+        }
         this.state.selected.clear();
-        App.flash(count + t('common', 'items_reclassified'), 'success');
+        let msg = successCount + t('common', 'items_reclassified');
+        if (failCount > 0) msg += ' (' + failCount + t('common', 'failed') + ')';
+        App.flash(msg, failCount > 0 ? 'warning' : 'success');
         App.render();
     },
 
-    batchMonthChange() {
+    async batchMonthChange() {
         if (this.state.selected.size === 0) {
             App.flash(t('common', 'please_select'), 'warning');
             return;
         }
-        const year = prompt(t('common', 'stock_year') + ' (2026~):');
+        const year = prompt(t('common', 'stock_year') + ' (2025~):');
         if (!year) return;
         const month = prompt(t('common', 'stock_month') + ' (1~12):');
         if (!month) return;
         const y = parseInt(year);
         const m = parseInt(month);
-        if (isNaN(y) || isNaN(m) || y < 2026 || m < 1 || m > 12) {
+        if (isNaN(y) || isNaN(m) || y < 2025 || m < 1 || m > 12) {
             App.flash(t('common', 'invalid_input'), 'error');
             return;
         }
-        const products = DB.getProducts();
-        products.forEach(p => {
-            if (this.state.selected.has(p.id)) {
-                p.stock_year = y;
-                p.stock_month = m;
-                p.updated_at = new Date().toISOString();
+        const selectedKeys = Array.from(this.state.selected);
+        let successCount = 0;
+        let failCount = 0;
+        for (const key of selectedKeys) {
+            // BLOCKER-FIX-5: _findProductByActionKey로 찾고 legacy_id로 update
+            const product = this._findProductByActionKey(key);
+            if (!product) { failCount++; continue; }
+            const deleteTarget = this._getProductDeleteTarget(product);
+            if (deleteTarget.type !== 'legacy_id') { failCount++; continue; }
+            try {
+                await DB.updateProductAsync(deleteTarget.value, {
+                    stock_year: y,
+                    stock_month: m,
+                    updated_at: new Date().toISOString()
+                });
+                successCount++;
+            } catch (e) {
+                failCount++;
             }
-        });
-        DB.setProducts(products);
+        }
         this.state.selected.clear();
         this.state.stockYear = y;
         this.state.stockMonth = m;
-        App.flash(t('common', 'save') + '!', 'success');
+        let msg = successCount + t('common', 'save') + '!';
+        if (failCount > 0) msg += ' (' + failCount + t('common', 'failed') + ')';
+        App.flash(msg, failCount > 0 ? 'warning' : 'success');
         App.render();
     },
 
-    batchDelete() {
+    async batchDelete() {
         if (this.state.selected.size === 0) {
             App.flash(t('common', 'please_select'), 'warning');
             return;
         }
         if (!confirm(this.state.selected.size + t('common', 'confirm_delete_items'))) return;
-        const products = DB.getProducts().filter(p => !this.state.selected.has(p.id));
-        DB.setProducts(products);
+        const selectedKeys = Array.from(this.state.selected);
+        let successCount = 0;
+        let failCount = 0;
+        const failReasons = [];
+        const beforeCount = this.state.products.length;
+
+        for (const key of selectedKeys) {
+            // BLOCKER-FIX-5: _findProductByActionKey로 찾기
+            const product = this._findProductByActionKey(key);
+            if (!product) {
+                failCount++;
+                failReasons.push('product not found for key: ' + key);
+                continue;
+            }
+            const deleteTarget = this._getProductDeleteTarget(product);
+            if (deleteTarget.type === 'invalid') {
+                failCount++;
+                failReasons.push(deleteTarget.reason || 'invalid delete target');
+                continue;
+            }
+            // BLOCKER-FIX-6: remote_id (uuid) 또는 legacy_id 모두 지원
+            try {
+                await this._deleteProductWithFallback(product);
+                successCount++;
+            } catch (e) {
+                failCount++;
+                failReasons.push(e.message || 'delete failed');
+            }
+        }
+
         this.state.selected.clear();
-        App.flash(t('common', 'delete') + '!', 'success');
+        let msg = successCount + t('common', 'delete') + '!';
+        if (failCount > 0) msg += ' (' + failCount + t('common', 'failed') + ')';
+        App.flash(msg, failCount > 0 ? 'warning' : 'success');
+
+        // BLOCKER-FIX-6: delete summary 저장 (enhanced fields)
+        window.__LAST_PRODUCT_DELETE_SUMMARY__ = {
+            mode: this.isRemoteProductsMode() ? 'remote' : 'local',
+            requestedCount: selectedKeys.length,
+            successCount,
+            failCount,
+            failReasons: failReasons.length > 0 ? failReasons : undefined,
+            datasourceCountBefore: beforeCount,
+            datasourceCountAfter: 0,
+            visibleCountAfter: 0,
+            usedRemoteIdCount: 0,
+            usedLegacyIdCount: 0,
+            missingIdentifierCount: 0,
+            countDeltaMatchesSuccess: false
+        };
+
+        if (failCount > 0) {
+            console.warn('Products.batchDelete failures:', failReasons);
+        }
+        // BLOCKER-FIX-2: 삭제 후 reload
+        this.state.loaded = false;
+        await this.load();
+        if (window.__LAST_PRODUCT_DELETE_SUMMARY__) {
+            window.__LAST_PRODUCT_DELETE_SUMMARY__.datasourceCountAfter = this.state.products.length;
+            window.__LAST_PRODUCT_DELETE_SUMMARY__.visibleCountAfter = this.state.filtered.length;
+            window.__LAST_PRODUCT_DELETE_SUMMARY__.countDeltaMatchesSuccess = (this.state.products.length === beforeCount - successCount);
+        }
         App.render();
     },
 
-    delete(id) {
+    async delete(id) {
         if (!confirm(t('common', 'confirm_delete') + '?')) return;
-        DB.deleteProduct(id);
+        const isRemote = this.isRemoteProductsMode();
+        const beforeCount = this.state.products.length;
+        // BLOCKER-FIX-6: enhanced delete summary
+        let deleteSummary = {
+            mode: isRemote ? 'remote' : 'local',
+            requestedCount: 1,
+            successCount: 0,
+            failCount: 0,
+            failReasons: [],
+            datasourceCountBefore: beforeCount,
+            datasourceCountAfter: 0,
+            visibleCountAfter: 0,
+            usedRemoteIdCount: 0,
+            usedLegacyIdCount: 0,
+            missingIdentifierCount: 0,
+            countDeltaMatchesSuccess: false,
+            actionKey: String(id)
+        };
+
+        // BLOCKER-FIX-5: _findProductByActionKey로 상품 찾기
+        const product = this._findProductByActionKey(id);
+        if (!product) {
+            // 직접 legacy_id로 시도
+            const numericId = Number(id);
+            if (Number.isFinite(numericId) && numericId > 0) {
+                try {
+                    await DB.deleteProductAsync(numericId);
+                    deleteSummary.successCount = 1;
+                    deleteSummary.usedLegacyIdCount = 1;
+                } catch (e) {
+                    deleteSummary.failCount = 1;
+                    deleteSummary.failReasons.push(e.message || 'unknown error');
+                    App.flash('상품 삭제에 실패했습니다: ' + (e.message || 'unknown error'), 'error');
+                    window.__LAST_PRODUCT_DELETE_SUMMARY__ = deleteSummary;
+                    return;
+                }
+            } else {
+                deleteSummary.missingIdentifierCount = 1;
+                App.flash('상품을 찾을 수 없거나 유효하지 않은 식별값입니다.', 'error');
+                window.__LAST_PRODUCT_DELETE_SUMMARY__ = deleteSummary;
+                return;
+            }
+        } else {
+            const deleteTarget = this._getProductDeleteTarget(product);
+            if (deleteTarget.type === 'invalid') {
+                deleteSummary.failCount = 1;
+                deleteSummary.failReasons.push(deleteTarget.reason || 'MISSING_DELETE_ID');
+                App.flash('이 상품은 삭제할 수 없는 상태입니다. (' + deleteTarget.reason + ')', 'error');
+                window.__LAST_PRODUCT_DELETE_SUMMARY__ = deleteSummary;
+                return;
+            }
+            // BLOCKER-FIX-6: remote_id (uuid) 또는 legacy_id 모두 지원
+            try {
+                const usedTargetType = await this._deleteProductWithFallback(product);
+                deleteSummary.successCount = 1;
+                if (usedTargetType === 'remote_id') deleteSummary.usedRemoteIdCount = 1;
+                if (usedTargetType === 'legacy_id') deleteSummary.usedLegacyIdCount = 1;
+            } catch (e) {
+                deleteSummary.failCount = 1;
+                deleteSummary.failReasons.push(e.message || 'unknown error');
+                App.flash('상품 삭제에 실패했습니다: ' + (e.message || 'unknown error'), 'error');
+                window.__LAST_PRODUCT_DELETE_SUMMARY__ = deleteSummary;
+                return;
+            }
+        }
+
+        // BLOCKER-FIX-5: 삭제 후 reload + summary
+        this.state.loaded = false;
+        this.state.selected.clear();
+        await this.load();
+        deleteSummary.datasourceCountAfter = this.state.products.length;
+        deleteSummary.visibleCountAfter = this.state.filtered.length;
+        deleteSummary.countDeltaMatchesSuccess = (this.state.products.length === beforeCount - deleteSummary.successCount);
+        window.__LAST_PRODUCT_DELETE_SUMMARY__ = deleteSummary;
+
         App.flash(t('common', 'delete') + '!', 'success');
-        App.render();
+        App.renderPage();
+    },
+
+    editProduct(id) {
+        location.hash = '#/products/' + id + '/edit';
     },
 
     renderAdd() {
         return this.renderForm(null);
     },
 
-    renderEdit(id) {
-        const product = DB.getProducts().find(p => p.id === parseInt(id));
+    async renderEdit(id) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
+        // 3-5V: remote mode에서는 DB.getProducts() (localStorage)가 비어 있을 수 있으므로
+        // this.state.products (이미 remote에서 로드됨)를 우선 사용하고,
+        // 없으면 DB.getProductsAsync()로 비동기 조회한다.
+        let product = null;
+        if (this.state.products && this.state.products.length > 0) {
+            product = this._findProductByActionKey(id);
+        }
+        if (!product) {
+            try {
+                const products = typeof DB.getProductsAsync === 'function'
+                    ? await DB.getProductsAsync()
+                    : DB.getProducts();
+                product = products.find(p =>
+                    String(p.remote_id) === id ||
+                    String(p.legacy_id) === id ||
+                    String(p.id) === id
+                );
+            } catch (e) {
+                console.error('renderEdit load failed:', e && e.message ? e.message : e);
+            }
+        }
+        if (!isCurrentPage()) return '';
         if (!product) {
             App.flash(t('common', 'product_not_found'), 'error');
             location.hash = '#/products';
@@ -475,7 +858,7 @@ const Products = {
                         <div class="form-group">
                             <label>${t('products', 'korea_cost')} *</label>
                             <input type="number" name="korea_cost" id="korea_cost" required class="form-control"
-                                value="${p.korea_cost}" oninput="Products.calcPrice()" step="100">
+                                value="${p.korea_cost}" oninput="Products.calcPrice()" min="0" step="1">
                         </div>
                         <div class="form-group">
                             <label>${t('products', 'converted_cost')} (${t('common', 'currency')})</label>
@@ -556,9 +939,11 @@ const Products = {
     },
 
     handleImage(input) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
         if (input.files && input.files[0]) {
             const reader = new FileReader();
             reader.onload = e => {
+                if (!isCurrentPage()) return;
                 Products.tempImage = e.target.result;
             };
             reader.readAsDataURL(input.files[0]);
@@ -568,33 +953,81 @@ const Products = {
     tempImage: null,
 
     // 단일 상품 재분류 (목록에서 magic 버튼 클릭 시)
-    reclassify(id) {
-        const products = DB.getProducts();
-        const idx = products.findIndex(p => p.id === Number(id));
-        if (idx < 0) return;
-        const p = products[idx];
-        if (!p.original_title) {
+    // BLOCKER-FIX-2: remote mode에서는 DB.getProducts()(localStorage)를 사용하지 않고
+    // this.state.products에서 찾아서 updateProductAsync로 업데이트한다.
+    async reclassify(id) {
+        const isRemote = this.isRemoteProductsMode();
+        const target = this.state.products.find(p =>
+            String(p.id) === String(id) ||
+            String(p.legacy_id) === String(id) ||
+            String(p.remote_id) === String(id)
+        );
+        if (!target) {
+            // local mode fallback
+            if (!isRemote) {
+                const products = DB.getProducts();
+                const idx = products.findIndex(p => p.id === Number(id));
+                if (idx < 0) return;
+                const p = products[idx];
+                if (!p.original_title) {
+                    App.flash(t('common', 'no_product_name'), 'warning');
+                    return;
+                }
+                const result = ClassificationService.classify(p.original_title);
+                if (result.category) p.category = result.category;
+                if (result.color) p.color = result.color;
+                if (result.size) p.size = result.size;
+                if (result.material) p.material = result.material;
+                p.updated_at = new Date().toISOString();
+                DB.setProducts(products);
+                this.state.products = products;
+                App.flash(t('common', 'reclassify') + '!', 'success');
+                App.render();
+            }
+            return;
+        }
+        if (!target.original_title) {
             App.flash(t('common', 'no_product_name'), 'warning');
             return;
         }
-        const result = ClassificationService.classify(p.original_title);
-        if (result.category) p.category = result.category;
-        if (result.color) p.color = result.color;
-        if (result.size) p.size = result.size;
-        if (result.material) p.material = result.material;
-        p.updated_at = new Date().toISOString();
-        DB.setProducts(products);
-        this.state.products = products;
-        App.flash(t('common', 'reclassify') + '!', 'success');
+        const result = ClassificationService.classify(target.original_title);
+        const updates = {};
+        if (result.category) updates.category = result.category;
+        if (result.color) updates.color = result.color;
+        if (result.size) updates.size = result.size;
+        if (result.material) updates.material = result.material;
+        if (Object.keys(updates).length === 0) {
+            App.flash('분류 결과가 없습니다.', 'info');
+            return;
+        }
+        updates.updated_at = new Date().toISOString();
+        try {
+            if (typeof DB.updateProductAsync === 'function') {
+                const legacyId = target.legacy_id || target.id;
+                if (legacyId && Number.isFinite(Number(legacyId)) && Number(legacyId) > 0) {
+                    updates.legacy_id = Number(legacyId);
+                    await DB.updateProductAsync(Number(legacyId), updates);
+                }
+            }
+            // this.state.products도 업데이트
+            Object.assign(target, updates);
+            App.flash(t('common', 'reclassify') + '!', 'success');
+        } catch (e) {
+            App.flash('재분류 저장에 실패했습니다.', 'error');
+        }
         App.render();
     },
 
-    submitForm(editId = null) {
+    async submitForm(editId = null) {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
         const form = document.getElementById('productForm');
         const fd = new FormData(form);
         const title = fd.get('original_title').trim();
         const brand = fd.get('brand').trim();
         const koreaCost = parseFloat(fd.get('korea_cost')) || 0;
+        const currentProduct = editId !== null && editId !== undefined
+            ? this._findProductByActionKey(String(editId))
+            : null;
         if (!title || !brand || koreaCost <= 0) {
             App.flash(t('common', 'add_required_fields'), 'error');
             return false;
@@ -611,24 +1044,69 @@ const Products = {
             actual_converted_cost: priceResult.actual_converted_cost,
             china_base_price: priceResult.china_base_price,
             current_stock: parseInt(fd.get('current_stock')) || 0,
-            reserved_stock: 0,
+            reserved_stock: editId && currentProduct ? (Number(currentProduct.reserved_stock) || 0) : 0,
             stock_year: parseInt(fd.get('stock_year')) || new Date().getFullYear(),
             stock_month: parseInt(fd.get('stock_month')) || new Date().getMonth() + 1,
-            image: this.tempImage || (editId ? (DB.getProducts().find(p => p.id === parseInt(editId)) || {}).image : null) || null,
+            image: this.tempImage || (currentProduct ? currentProduct.image : null) || null,
             notes: '',
             title_language: ClassificationService.detectLanguage(title),
             normalized_title: title
         };
         if (editId) {
-            DB.updateProduct(parseInt(editId), productData);
-            App.flash(t('common', 'save') + '!', 'success');
+            // Supabase 상품은 legacy_id가 없을 수 있으므로 remote_id(UUID)도 수정 키로 허용한다.
+            // 숫자 legacy_id가 있으면 기존 RPC를, 없으면 UUID 전용 RPC를 사용한다.
+            const legacyCandidates = currentProduct
+                ? [currentProduct.legacy_id, currentProduct.id]
+                : [editId];
+            const legacyId = legacyCandidates
+                .map(value => Number(value))
+                .find(value => Number.isFinite(value) && value > 0);
+            const remoteId = String((currentProduct && currentProduct.remote_id) || editId || '');
+            const hasRemoteId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(remoteId);
+            const updateId = legacyId || (hasRemoteId ? remoteId : null);
+            if (!currentProduct || !updateId) {
+                App.flash('상품 식별값이 없어 수정할 수 없습니다. 새로고침 후 다시 시도해 주세요.', 'error');
+                return false;
+            }
+            if (legacyId) productData.legacy_id = legacyId;
+            if (hasRemoteId) productData.remote_id = remoteId;
+            try {
+                if (typeof DB.updateProductAsync === 'function') {
+                    await DB.updateProductAsync(updateId, productData);
+                } else {
+                    DB.updateProduct(updateId, productData);
+                }
+                App.flash(t('common', 'save') + '!', 'success');
+            } catch (e) {
+                console.error('Products.submitForm update failed:', e && e.message ? e.message : e);
+                if (DB.isProductCodeDuplicateError && DB.isProductCodeDuplicateError(e)) {
+                    App.flash('이미 같은 상품코드가 있습니다. 브랜드명 또는 입고월을 변경해 주세요.', 'error');
+                } else {
+                    App.flash('상품 수정에 실패했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+                }
+                return false;
+            }
         } else {
             productData.product_code = DB.generateProductCode(brand, productData.stock_year, productData.stock_month);
-            DB.addProduct(productData);
-            App.flash(t('common', 'register') + '!', 'success');
+            try {
+                if (typeof DB.addProductAsync === 'function') {
+                    await DB.addProductAsync(productData);
+                } else {
+                    DB.addProduct(productData);
+                }
+                App.flash(t('common', 'register') + '!', 'success');
+            } catch (e) {
+                console.error('Products.submitForm create failed:', e && e.message ? e.message : e);
+                if (DB.isProductCodeDuplicateError && DB.isProductCodeDuplicateError(e)) {
+                    App.flash('이미 같은 상품코드가 있습니다. 브랜드명 또는 입고월을 변경해 주세요.', 'error');
+                } else {
+                    App.flash('상품 등록에 실패했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+                }
+                return false;
+            }
         }
         this.tempImage = null;
-        location.hash = '#/products';
+        if (isCurrentPage()) location.hash = '#/products';
         return false;
     }
 };

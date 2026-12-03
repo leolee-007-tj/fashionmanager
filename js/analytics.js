@@ -1,13 +1,59 @@
 const Analytics = {
     state: {
-        year: 2026,
+        year: new Date().getFullYear(),
         liveExchangeRate: null,
-        liveRateUpdatedAt: null
+        liveRateUpdatedAt: null,
+        orders: null,
+        products: null,
+        expenses: null,
+        settings: null
+    },
+
+    _isRemoteMode() {
+        try {
+            const ds = DB.getOrdersDataSource();
+            return ds && ds.name === 'SupabaseOrdersDataSource';
+        } catch (e) {
+            return false;
+        }
+    },
+
+    async _loadAnalyticsData() {
+        if (this._isRemoteMode()) {
+            // Remote analytics must never inherit stale browser sales/expenses.
+            // Keep clearing these two legacy stores because older cached builds or
+            // imports can recreate them after the original one-time cleanup ran.
+            // Preserve products, customers, settings, authentication and all
+            // unrelated keys.
+            DB.setOrders([]);
+            DB.setExpenses([]);
+            localStorage.setItem('lesoul_gh_remote_analytics_cleanup_v2', 'done');
+            const client = window.LESOULSupabase && window.LESOULSupabase.getClient();
+            const storeId = window.LESOULAppBootstrap?.getContext?.()?.activeMembership?.storeId;
+            if (typeof Expenses !== 'undefined') await Expenses.syncRecurring();
+            const [orders, products, expenseResult, settingsResult] = await Promise.all([
+                DB.getOrdersAsync(),
+                DB.getProductsAsync(),
+                client && storeId ? client.from('expenses').select('*').eq('store_id', storeId).is('deleted_at', null) : Promise.resolve({ data: [] }),
+                client && storeId ? client.from('store_settings').select('*').eq('store_id', storeId).limit(1) : Promise.resolve({ data: [] })
+            ]);
+            this.state.orders = Array.isArray(orders) ? orders : [];
+            this.state.products = Array.isArray(products) ? products : [];
+            if (expenseResult.error) throw new Error(expenseResult.error.message || '경비 조회 실패');
+            if (settingsResult.error) throw new Error(settingsResult.error.message || '설정 조회 실패');
+            this.state.expenses = expenseResult.data || [];
+            this.state.settings = settingsResult.data?.[0] || null;
+            return;
+        }
+        this.state.orders = DB.getOrders();
+        this.state.products = DB.getProducts();
+        this.state.expenses = DB.getExpenses();
+        this.state.settings = DB.getSettings();
     },
 
     _getSettings() {
         try {
-            return DB.getSettings() || { exchange_divisor: 165, price_multiplier: 3, fixed_addition: 40 };
+            return this.state.settings || DB.getSettings() || { exchange_divisor: 165, price_multiplier: 3, fixed_addition: 40 };
         } catch (e) {
             return { exchange_divisor: 165, price_multiplier: 3, fixed_addition: 40 };
         }
@@ -67,28 +113,45 @@ const Analytics = {
         return order.ship_date || order.order_date || order.created_at;
     },
 
-    _getOrderCost(order, products) {
+    _findOrderProduct(order, products) {
+        const key = value => value === null || value === undefined ? '' : String(value).trim();
+        const uuid = key(order.product_uuid);
+        // A cloud UUID is authoritative; missing legacy IDs must never match.
+        if (uuid) return products.find(p => key(p.remote_id) === uuid || key(p.id) === uuid);
+        const id = key(order.product_id);
+        if (!id || id === '0') return undefined;
+        return products.find(p => key(p.remote_id) === id || key(p.id) === id || key(p.legacy_id) === id);
+    },
+
+    _getOrderCost(order, products, exchangeDivisor) {
+        const product = this._findOrderProduct(order, products);
+        const configuredDivisor = exchangeDivisor ?? this._getSettings().exchange_divisor;
+        const divisor = Number(configuredDivisor) > 0 ? Number(configuredDivisor) : 165;
+        if (product && Number(product.korea_cost) > 0) {
+            return Number(product.korea_cost) / divisor;
+        }
         if (order.actual_converted_cost_at_sale !== undefined && order.actual_converted_cost_at_sale !== null && order.actual_converted_cost_at_sale !== '') {
             return order.actual_converted_cost_at_sale;
         }
         if (order.china_cost_at_sale !== undefined && order.china_cost_at_sale !== null && order.china_cost_at_sale !== '') {
             return order.china_cost_at_sale;
         }
-        const p = products.find(x => x.id === order.product_id || x.id === Number(order.product_id));
-        if (p) {
-            return p.actual_converted_cost || p.china_base_price || 0;
+        if (product) {
+            return (product.actual_converted_cost != null) ? product.actual_converted_cost : 0;
         }
         return 0;
     },
 
     _getShippedOrders() {
-        return DB.getOrders().filter(o => o.status === 'SHIPPED' || o.status === 'COMPLETED');
+        const orders = Array.isArray(this.state.orders) ? this.state.orders : DB.getOrders();
+        return orders.filter(o => o.status === 'SHIPPED' || o.status === 'COMPLETED');
     },
 
     calculateMonthlyStats(year) {
         const allOrders = this._getShippedOrders();
-        const products = DB.getProducts();
-        const expenses = DB.getExpenses();
+        const products = Array.isArray(this.state.products) ? this.state.products : DB.getProducts();
+        const expenses = Array.isArray(this.state.expenses) ? this.state.expenses : DB.getExpenses();
+        const exchangeDivisor = Number(this._getSettings().exchange_divisor) || 165;
         const stats = [];
 
         for (let month = 1; month <= 12; month++) {
@@ -100,7 +163,7 @@ const Analytics = {
 
             const totalQuantity = orders.reduce((s, o) => s + (o.quantity || 0), 0);
             const totalRevenue = orders.reduce((s, o) => s + (o.selling_price || 0) * (o.quantity || 0), 0);
-            const totalCost = orders.reduce((s, o) => s + this._getOrderCost(o, products) * (o.quantity || 0), 0);
+            const totalCost = orders.reduce((s, o) => s + this._getOrderCost(o, products, exchangeDivisor) * (o.quantity || 0), 0);
             const profit = totalRevenue - totalCost;
             const costRatio = totalRevenue > 0 ? (totalCost / totalRevenue * 100) : 0;
             const profitMargin = totalRevenue > 0 ? (profit / totalRevenue * 100) : 0;
@@ -112,18 +175,16 @@ const Analytics = {
             });
             const totalExpense = monthExpenses.reduce((s, e) => {
                 // Flask MonthlyExpense.total_expense 와 동일한 계산
-                if (typeof e.amount === 'number') return s + e.amount;
-                const sum = (e.logistics_cost || e.logistics || 0) + 
-                            (e.flight_cost || e.flight || 0) + 
-                            (e.hotel_cost || e.hotel || 0) + 
-                            (e.stay_cost || e.stay || 0) + 
-                            (e.electricity_cost || e.electricity || 0) + 
-                            (e.rent_cost || 0) + 
-                            (e.other_cost || e.other || 0);
+                if (e.amount !== null && e.amount !== undefined && e.amount !== '') return s + (Number(e.amount) || 0);
+                const sum = [e.logistics_cost ?? e.logistics, e.flight_cost ?? e.flight,
+                    e.hotel_cost ?? e.hotel, e.stay_cost ?? e.stay,
+                    e.electricity_cost ?? e.electricity, e.rent_cost,
+                    e.other_cost ?? e.other].reduce((total, value) => total + (Number(value) || 0), 0);
                 return s + sum;
             }, 0);
 
             const netProfit = profit - totalExpense;
+            const netProfitMargin = totalRevenue > 0 ? (netProfit / totalRevenue * 100) : 0;
 
             stats.push({
                 month: month,
@@ -136,7 +197,8 @@ const Analytics = {
                 cost_ratio: costRatio,
                 profit_margin: profitMargin,
                 total_expense: totalExpense,
-                net_profit: netProfit
+                net_profit: netProfit,
+                net_profit_margin: netProfitMargin
             });
         }
 
@@ -153,7 +215,8 @@ const Analytics = {
             total_expense: 0,
             net_profit: 0,
             cost_ratio: 0,
-            profit_margin: 0
+            profit_margin: 0,
+            net_profit_margin: 0
         };
         monthlyStats.forEach(m => {
             annual.order_count += m.order_count;
@@ -166,12 +229,13 @@ const Analytics = {
         annual.net_profit = annual.profit - annual.total_expense;
         annual.cost_ratio = annual.total_revenue > 0 ? (annual.total_cost / annual.total_revenue * 100) : 0;
         annual.profit_margin = annual.total_revenue > 0 ? (annual.profit / annual.total_revenue * 100) : 0;
+        annual.net_profit_margin = annual.total_revenue > 0 ? (annual.net_profit / annual.total_revenue * 100) : 0;
         return annual;
     },
 
     getBrandRanking(year) {
         const allOrders = this._getShippedOrders();
-        const products = DB.getProducts();
+        const products = Array.isArray(this.state.products) ? this.state.products : DB.getProducts();
         const orders = allOrders.filter(o => {
             const ym = this._extractYearMonth(this._getOrderDate(o));
             return ym && ym.year === year;
@@ -191,48 +255,46 @@ const Analytics = {
 
     getProductRanking(year) {
         const allOrders = this._getShippedOrders();
-        const products = DB.getProducts();
+        const products = Array.isArray(this.state.products) ? this.state.products : DB.getProducts();
         const orders = allOrders.filter(o => {
             const ym = this._extractYearMonth(this._getOrderDate(o));
             return ym && ym.year === year;
         });
         const map = {};
         orders.forEach(o => {
-            const pid = o.product_id || 0;
-            if (!map[pid]) {
-                const p = products.find(x => x.id === pid || x.id === Number(pid));
-                map[pid] = { title: p ? p.original_title : '-', quantity: 0, revenue: 0 };
-            }
-            map[pid].quantity += o.quantity || 0;
-            map[pid].revenue += (o.selling_price || 0) * (o.quantity || 0);
+            const p = this._findOrderProduct(o, products);
+            const category = String(o.category || o.category_snapshot || p?.category || '미분류').trim() || '미분류';
+            if (!map[category]) map[category] = { title: category, quantity: 0, revenue: 0 };
+            map[category].quantity += o.quantity || 0;
+            map[category].revenue += (o.selling_price || 0) * (o.quantity || 0);
         });
         return Object.values(map).sort((a, b) => b.quantity - a.quantity);
     },
 
     getCustomerRanking(year) {
         const allOrders = this._getShippedOrders();
-        const customers = DB.getCustomers();
         const orders = allOrders.filter(o => {
             const ym = this._extractYearMonth(this._getOrderDate(o));
             return ym && ym.year === year;
         });
         const map = {};
         orders.forEach(o => {
-            const cid = o.customer_id;
-            if (cid === undefined || cid === null) return;
-            if (!map[cid]) {
-                const c = customers.find(x => x.id === cid || x.id === Number(cid));
-                map[cid] = { name: c ? c.name : '-', quantity: 0, amount: 0, order_count: 0 };
-            }
-            map[cid].quantity += o.quantity || 0;
-            map[cid].amount += (o.selling_price || 0) * (o.quantity || 0);
-            map[cid].order_count += 1;
+            const name = String(o.customer_name || o.customer_name_snapshot || '미확인').trim() || '미확인';
+            const key = name.toLowerCase();
+            if (!map[key]) map[key] = { name, quantity: 0, amount: 0, order_count: 0 };
+            map[key].quantity += o.quantity || 0;
+            map[key].amount += (o.selling_price || 0) * (o.quantity || 0);
+            map[key].order_count += 1;
         });
-        return Object.values(map).sort((a, b) => b.amount - a.amount);
+        return Object.values(map).sort((a, b) => b.quantity - a.quantity || b.amount - a.amount);
     },
 
     async renderAsync() {
+        const isCurrentPage = App.capturePageGuard?.() || (() => true);
+        await this._loadAnalyticsData();
+        if (!isCurrentPage()) return '';
         await this._ensureRate();
+        if (!isCurrentPage()) return '';
         return this.render();
     },
 
@@ -306,11 +368,11 @@ const Analytics = {
                                 <span style="color:#888;">${t('analytics', 'korea_price')}: </span>
                                 <strong style="color:${annualStats.net_profit >= 0 ? '#2e7d32' : '#c62828'};">${fmtKR(annualStats.net_profit)} ${currencyKR}</strong>
                             </p>
-                            <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('analytics', 'profit')} - ${t('analytics', 'expense')}</p>
+                            <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('analytics', 'net_profit_margin')}: ${fmtPct(annualStats.net_profit_margin)}%</p>
                         </div>
                     </div>
                 </div>
-                <!-- 둘째 줄: 원가 / 경비 -->
+                <!-- 둘째 줄: 원가 -->
                 <div class="form-row" style="gap:0.75rem; margin-top:0.75rem;">
                     <div class="form-group" style="flex:1;">
                         <div class="info-box" style="background:#fff3e0; text-align:center; padding:1rem; border-radius:8px;">
@@ -321,17 +383,6 @@ const Analytics = {
                                 <strong>${fmtKR(annualStats.total_cost)} ${currencyKR}</strong>
                             </p>
                             <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('analytics', 'cost_ratio')}: ${fmtPct(annualStats.cost_ratio)}%</p>
-                        </div>
-                    </div>
-                    <div class="form-group" style="flex:1;">
-                        <div class="info-box" style="background:#fce4ec; text-align:center; padding:1rem; border-radius:8px;">
-                            <h4 style="color:#c2185b; margin-bottom:0.5rem;">${t('analytics', 'expense')}</h4>
-                            <h2 style="color:#c2185b; margin:0;">${fmtCN(annualStats.total_expense)} ${currency}</h2>
-                            <p style="color:#666; margin:0.5rem 0 0; font-size:13px;">
-                                <span style="color:#888;">${t('analytics', 'korea_price')}: </span>
-                                <strong>${fmtKR(annualStats.total_expense)} ${currencyKR}</strong>
-                            </p>
-                            <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('expenses', 'title')}</p>
                         </div>
                     </div>
                 </div>
@@ -348,7 +399,7 @@ const Analytics = {
 
                 <!-- 그래프: 월별 이익률 -->
                 <div class="card mt-4" style="box-shadow:none; border:1px solid #e9ecef;">
-                    <h3 class="mb-3"><i class="fas fa-chart-line"></i> ${t('analytics', 'monthly')} ${t('analytics', 'profit_margin')}</h3>
+                    <h3 class="mb-3"><i class="fas fa-chart-line"></i> ${t('analytics', 'monthly')} ${t('analytics', 'net_profit_margin')}</h3>
                     <canvas id="profitMarginChart" height="100"></canvas>
                 </div>
 
@@ -365,10 +416,9 @@ const Analytics = {
                                 <th class="text-right">${t('analytics', 'revenue')}</th>
                                 <th class="text-right">${t('analytics', 'cost')}</th>
                                 <th class="text-right">${t('analytics', 'profit')}</th>
-                                <th class="text-right">${t('analytics', 'expense')}</th>
                                 <th class="text-right"><strong>${t('analytics', 'net_profit')}</strong></th>
                                 <th class="text-right">${t('analytics', 'cost_ratio')}</th>
-                                <th class="text-right">${t('analytics', 'profit_margin')}</th>
+                                <th class="text-right">${t('analytics', 'net_profit_margin')}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -382,15 +432,14 @@ const Analytics = {
                                 <td class="text-right" style="color:${stat.profit > 0 ? '#28a745' : '#dc3545'};">
                                     ${fmtCN(stat.profit)} ${currency}
                                 </td>
-                                <td class="text-right" style="color:#c2185b;">${fmtCN(stat.total_expense)} ${currency}</td>
                                 <td class="text-right">
                                     <strong style="color:${stat.net_profit >= 0 ? '#28a745' : '#dc3545'};">
                                         ${fmtCN(stat.net_profit)} ${currency}
                                     </strong>
                                 </td>
                                 <td class="text-right">${fmtPct(stat.cost_ratio)}%</td>
-                                <td class="text-right" style="color:${stat.profit_margin > 0 ? '#28a745' : '#dc3545'};">
-                                    ${fmtPct(stat.profit_margin)}%
+                                <td class="text-right" style="color:${stat.net_profit_margin > 0 ? '#28a745' : '#dc3545'};">
+                                    ${fmtPct(stat.net_profit_margin)}%
                                 </td>
                             </tr>
                             `).join('')}
@@ -403,14 +452,13 @@ const Analytics = {
                                 <td class="text-right">${fmtCN(annualStats.total_revenue)} ${currency}</td>
                                 <td class="text-right">${fmtCN(annualStats.total_cost)} ${currency}</td>
                                 <td class="text-right" style="color:#28a745;">${fmtCN(annualStats.profit)} ${currency}</td>
-                                <td class="text-right" style="color:#c2185b;">${fmtCN(annualStats.total_expense)} ${currency}</td>
                                 <td class="text-right">
                                     <strong style="color:${annualStats.net_profit >= 0 ? '#28a745' : '#dc3545'};">
                                         ${fmtCN(annualStats.net_profit)} ${currency}
                                     </strong>
                                 </td>
                                 <td class="text-right">${fmtPct(annualStats.cost_ratio)}%</td>
-                                <td class="text-right" style="color:#28a745;">${fmtPct(annualStats.profit_margin)}%</td>
+                                <td class="text-right" style="color:#28a745;">${fmtPct(annualStats.net_profit_margin)}%</td>
                             </tr>
                         </tfoot>
                     </table>
@@ -456,13 +504,13 @@ const Analytics = {
 
                     <div class="form-group" style="flex:1; min-width:300px;">
                         <div class="card" style="box-shadow:none; border:1px solid #e9ecef;">
-                            <h3 class="mb-3"><i class="fas fa-box"></i> ${t('analytics', 'product_ranking')}</h3>
+                            <h3 class="mb-3"><i class="fas fa-box"></i> 종류별 판매 순위</h3>
                             ${productRanking.length === 0 ? `<p class="text-muted">${t('common', 'no_data')}</p>` : `
                             <table class="table">
                                 <thead>
                                     <tr>
                                         <th>${t('common', 'rank')}</th>
-                                        <th>${t('orders', 'product')}</th>
+                                        <th>종류</th>
                                         <th class="text-right">${t('orders', 'quantity')}</th>
                                         <th class="text-right">${t('analytics', 'revenue')}</th>
                                     </tr>
@@ -489,7 +537,7 @@ const Analytics = {
 
                     <div class="form-group" style="flex:1; min-width:300px;">
                         <div class="card" style="box-shadow:none; border:1px solid #e9ecef;">
-                            <h3 class="mb-3"><i class="fas fa-users"></i> ${t('analytics', 'customer_ranking')}</h3>
+                            <h3 class="mb-3"><i class="fas fa-users"></i> 연간 최다 구매 고객</h3>
                             ${customerRanking.length === 0 ? `<p class="text-muted">${t('common', 'no_data')}</p>` : `
                             <table class="table">
                                 <thead>
@@ -522,13 +570,13 @@ const Analytics = {
                 </div>
             </div>
         `;
-        setTimeout(() => this.renderCharts(monthlyStats), 100);
+        App.schedulePageTask(() => this.renderCharts(monthlyStats), 100);
         return html;
     },
 
     yearOptions() {
         let html = '';
-        for (let y = 2026; y <= 2030; y++) {
+        for (let y = 2025; y <= 2030; y++) {
             html += `<option value="${y}" ${this.state.year === y ? 'selected' : ''}>${y}${t('common', 'year_suffix')}</option>`;
         }
         return html;
@@ -545,7 +593,7 @@ const Analytics = {
         const months = monthlyStats.map(m => m.month_name);
         const revenues = monthlyStats.map(m => Math.round(m.total_revenue));
         const profits = monthlyStats.map(m => Math.round(m.profit));
-        const profitMargins = monthlyStats.map(m => parseFloat(m.profit_margin.toFixed(1)));
+        const profitMargins = monthlyStats.map(m => parseFloat(m.net_profit_margin.toFixed(1)));
 
         // 두 축의 max를 동일하게 설정 (매출이익이 매출액 위로 그려지지 않도록)
         const maxValue = Math.max(...revenues, ...profits, 0);
@@ -621,7 +669,7 @@ const Analytics = {
                 data: {
                     labels: months,
                     datasets: [{
-                        label: t('analytics', 'profit_margin') + ' (%)',
+                        label: t('analytics', 'net_profit_margin') + ' (%)',
                         data: profitMargins,
                         borderColor: 'rgba(156, 39, 176, 1)',
                         backgroundColor: 'rgba(156, 39, 176, 0.2)',

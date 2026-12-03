@@ -1,5 +1,6 @@
 const App = {
     currentPage: 'dashboard',
+    _renderRevision: 0,
     currentParams: {},
     pageArgs: [],
     sidebarCollapsed: false,
@@ -18,15 +19,15 @@ const App = {
 
     updateHeader() {
         const s = DB.getSettings();
-        const storeName = s.store_name || 'LES SOUL';
+        const brandName = DB.getBrandName();
         let storeSubtitle = s.store_subtitle || 'Store Management';
         if (typeof storeSubtitle === 'object') {
             storeSubtitle = storeSubtitle[currentLang] || storeSubtitle.ko || storeSubtitle.en || 'Store Management';
         }
-        document.title = storeName + (storeSubtitle ? ' - ' + storeSubtitle : '');
+        document.title = brandName + (storeSubtitle ? ' - ' + storeSubtitle : '');
         const nameEl = document.querySelector('.store-name');
         const subEl = document.querySelector('.store-subtitle');
-        if (nameEl) nameEl.textContent = storeName;
+        if (nameEl) nameEl.textContent = brandName;
         if (subEl) subEl.textContent = storeSubtitle;
     },
 
@@ -72,7 +73,8 @@ const App = {
                     else if (dataTarget === 'expenses') Expenses.toggleSelectAll();
                     else if (dataTarget === 'keywords') App.toggleKeywordSelectAll();
                 } else if (target.classList.contains('row-checkbox')) {
-                    const id = Number(target.dataset.id);
+                    // BLOCKER-FIX-5: string actionKey 보존 (Number 변환 금지)
+                    const id = target.dataset.id;
                     if (dataTarget === 'orders') Orders.toggleSelect(id);
                     else if (dataTarget === 'products') Products.toggleSelect(id);
                     else if (dataTarget === 'customers') Customers.toggleSelect(id);
@@ -118,35 +120,60 @@ const App = {
         this.renderPage();
     },
 
-    renderPage() {
+    capturePageGuard() {
+        const revision = this._renderRevision;
+        const page = this.currentPage;
+        const hash = typeof location === 'undefined' ? null : location.hash;
+        return () => revision === this._renderRevision && page === this.currentPage &&
+            (hash === null || hash === location.hash);
+    },
+
+    schedulePageTask(callback, delay) {
+        const isCurrentPage = this.capturePageGuard();
+        return setTimeout(() => {
+            if (isCurrentPage()) callback();
+        }, delay);
+    },
+
+    /**
+     * renderPage (3-5B).
+     * Products.renderList()가 async일 수 있으므로, content가 Promise인 경우 await 후 렌더링한다.
+     * 다른 페이지는 기존 sync 동작을 유지한다.
+     * 반환값이 없더라도 호출 측(App.render 등)은 그대로 동작한다.
+     */
+    async renderPage() {
         const main = document.getElementById('main-content');
         if (!main) return;
+        ++this._renderRevision;
+        const isCurrentPage = this.capturePageGuard();
         let content = '';
         const page = this.currentPage;
         const args = this.pageArgs;
         try {
             switch (page) {
                 case 'dashboard':
-                    content = this.renderDashboard();
+                    content = await this.renderDashboard();
                     break;
                 case 'products':
                     if (args[0] === 'add') content = Products.renderAdd();
-                    else if (args[1] === 'edit') content = Products.renderEdit(args[0]);
-                    else content = Products.renderList();
+                    else if (args[1] === 'edit') content = await Products.renderEdit(args[0]);
+                    else content = await Products.renderList();
                     break;
                 case 'orders':
                     if (args[0] === 'add') content = Orders.renderAdd();
-                    else if (args[1] === 'ship') content = Orders.renderShip(args[0]);
-                    else content = Orders.renderList();
+                    else if (args[0] === 'ship' && args[1]) content = await Orders.renderShip(args[1]);
+                    else if (args[1] === 'ship') content = await Orders.renderShip(args[0]);
+                    else if (args[1] === 'edit') content = await Orders.renderEdit(args[0]);
+                    else content = await Orders.renderList();
                     break;
                 case 'customers':
                     if (args[0] === 'add') content = Customers.renderAdd();
                     else if (args[1] === 'edit') content = Customers.renderEdit(args[0]);
                     else if (args[0]) content = Customers.renderDetail(args[0]);
-                    else content = Customers.renderList();
+                    else content = await Customers.renderListAsync();
                     break;
                 case 'analytics':
-                    content = Analytics.render();
+                    content = await Analytics.renderAsync();
                     break;
                 case 'expenses':
                     if (args[0] === 'add') content = Expenses.renderAdd();
@@ -157,20 +184,35 @@ const App = {
                     content = this.renderClassification();
                     break;
                 case 'excel':
-                    content = ExcelManager.render();
+                case 'smart-import':
+                    content = SmartInventoryWorkbookImporter.render(this.currentParams.target || '');
                     break;
                 case 'settings':
                     content = Settings.render();
                     break;
+                case 'members':
+                    if (window.MemberManagement) {
+                        content = MemberManagement.renderPage();
+                    } else {
+                        content = '<p>직원 관리 모듈을 불러올 수 없습니다.</p>';
+                    }
+                    break;
                 default:
-                    content = this.renderDashboard();
+                    content = await this.renderDashboard();
             }
+            content = await content;
         } catch (e) {
+            if (!isCurrentPage()) return;
             console.error(e);
             content = `<div class="card"><h2>Error</h2><p>${e.message}</p></div>`;
         }
+        // A previous async page load must not replace the latest navigation.
+        if (!isCurrentPage()) return;
         main.innerHTML = content;
-        setTimeout(() => updateAllTranslations(), 50);
+        this.schedulePageTask(() => updateAllTranslations(), 50);
+        if (page === 'members' && window.MemberManagement) {
+            this.schedulePageTask(() => MemberManagement.init(), 50);
+        }
         this.bindPageForms();
     },
 
@@ -181,7 +223,12 @@ const App = {
             const editId = args[1] === 'edit' ? args[0] : null;
             productForm.onsubmit = (e) => {
                 e.preventDefault();
-                Products.submitForm(editId);
+                // 3-5C: Products.submitForm이 async일 수 있으므로 Promise를 안전하게 처리.
+                // 오류 발생 시 일반 오류 메시지 표시.
+                Promise.resolve(Products.submitForm(editId)).catch(err => {
+                    console.error('Products.submitForm failed:', err && err.message ? err.message : err);
+                    App.flash(t('common', 'error') || 'Error', 'error');
+                });
             };
         }
         const customerForm = document.getElementById('customerForm');
@@ -199,22 +246,36 @@ const App = {
             const editId = args[1] === 'edit' ? args[0] : null;
             expenseForm.onsubmit = (e) => {
                 e.preventDefault();
-                Expenses.submitForm(editId);
+                Promise.resolve(Expenses.submitForm(editId)).catch(err => App.flash(err.message || '경비 저장 실패', 'error'));
             };
         }
         const orderForm = document.getElementById('orderForm');
         if (orderForm) {
-            orderForm.onsubmit = (e) => {
+            orderForm.onsubmit = async (e) => {
                 e.preventDefault();
-                Orders.submitForm();
+                await Orders.submitAdd();
+                return false;
             };
         }
     },
 
     // ==================== 대시보드 ====================
-    renderDashboard() {
-        const products = DB.getProducts();
-        const orders = DB.getOrders();
+    // BLOCKER-FIX-3: async로 변경, products는 DB.getProductsAsync() 우선 사용
+    async renderDashboard() {
+        const products = typeof DB.getProductsAsync === 'function'
+            ? await DB.getProductsAsync()
+            : DB.getProducts();
+        const ordersSource = typeof DB.getOrdersDataSource === 'function'
+            ? DB.getOrdersDataSource()
+            : null;
+        const isRemoteOrders = ordersSource && ordersSource.name === 'SupabaseOrdersDataSource';
+        const orders = isRemoteOrders && typeof DB.getOrdersAsync === 'function'
+            ? await DB.getOrdersAsync()
+            : DB.getOrders();
+        if (isRemoteOrders) {
+            // Never allow stale browser orders to reappear in dashboard totals.
+            DB.setOrders([]);
+        }
         const customers = DB.getCustomers();
         const now = new Date();
         const thisMonthOrders = orders.filter(o => {
@@ -229,121 +290,69 @@ const App = {
         const totalSales = thisMonthCompleted.reduce((s, o) => s + (o.selling_price || 0) * (o.quantity || 0), 0);
         const totalProfit = thisMonthCompleted.reduce((s, o) => s + (o.actual_profit || 0), 0);
         const totalStock = products.reduce((s, p) => s + (p.current_stock || 0), 0);
-        const lowStock = products.filter(p => {
-            const avail = (p.current_stock || 0) - (p.reserved_stock || 0);
-            return avail <= 5 && avail > 0;
-        });
-        const outOfStock = products.filter(p => {
-            const avail = (p.current_stock || 0) - (p.reserved_stock || 0);
-            return avail <= 0;
-        });
-        const pendingOrders = orders.filter(o => o.status === 'PENDING');
-        const recentOrders = [...orders].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 5);
+        const recentOrders = [...orders].sort((a, b) =>
+            new Date(b.order_date || b.created_at) - new Date(a.order_date || a.created_at)
+        ).slice(0, 5);
 
         let html = `
             <div class="card mb-4">
                 <h2><i class="fas fa-tachometer-alt"></i> <span data-i18n="dashboard.title">${t('dashboard', 'title')}</span></h2>
                 <p class="text-muted" data-i18n="dashboard.welcome">${t('dashboard', 'welcome')}</p>
                 <div class="stats-grid">
-                    <div class="stat-card">
-                        <div class="stat-label" data-i18n="dashboard.monthly_sales">${t('dashboard', 'monthly_sales')}</div>
-                        <div class="stat-value">${totalSales.toLocaleString()} <span data-i18n="common.currency">${t('common', 'currency')}</span></div>
-                        <i class="fas fa-won-sign stat-icon"></i>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label" data-i18n="dashboard.monthly_profit">${t('dashboard', 'monthly_profit')}</div>
-                        <div class="stat-value" style="color: #28a745;">${totalProfit.toLocaleString()} <span data-i18n="common.currency">${t('common', 'currency')}</span></div>
-                        <i class="fas fa-chart-line stat-icon"></i>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label" data-i18n="dashboard.total_products">${t('dashboard', 'total_products')}</div>
-                        <div class="stat-value">${products.length}<span data-i18n="dashboard.items"> ${t('dashboard', 'items')}</span></div>
-                        <i class="fas fa-tshirt stat-icon"></i>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label" data-i18n="dashboard.total_orders">${t('dashboard', 'total_orders')}</div>
-                        <div class="stat-value">${orders.length}<span data-i18n="dashboard.items"> ${t('dashboard', 'items')}</span></div>
-                        <i class="fas fa-shopping-cart stat-icon"></i>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label" data-i18n="dashboard.total_customers">${t('dashboard', 'total_customers')}</div>
-                        <div class="stat-value">${customers.length}<span data-i18n="dashboard.items"> ${t('dashboard', 'items')}</span></div>
-                        <i class="fas fa-users stat-icon"></i>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label" data-i18n="dashboard.total_products">${t('inventory', 'stock')}</div>
-                        <div class="stat-value">${totalStock.toLocaleString()}</div>
-                        <i class="fas fa-boxes stat-icon"></i>
-                    </div>
+                    <a href="#/orders" class="stat-card-link">
+                        <div class="stat-card">
+                            <div class="stat-label" data-i18n="dashboard.monthly_sales">${t('dashboard', 'monthly_sales')}</div>
+                            <div class="stat-value">${totalSales.toLocaleString()} <span data-i18n="common.currency">${t('common', 'currency')}</span></div>
+                            <i class="fas fa-won-sign stat-icon"></i>
+                        </div>
+                    </a>
+                    <a href="#/orders" class="stat-card-link">
+                        <div class="stat-card">
+                            <div class="stat-label" data-i18n="dashboard.monthly_profit">${t('dashboard', 'monthly_profit')}</div>
+                            <div class="stat-value" style="color: #28a745;">${totalProfit.toLocaleString()} <span data-i18n="common.currency">${t('common', 'currency')}</span></div>
+                            <i class="fas fa-chart-line stat-icon"></i>
+                        </div>
+                    </a>
+                    <a href="#/products" class="stat-card-link">
+                        <div class="stat-card">
+                            <div class="stat-label" data-i18n="dashboard.total_products">${t('dashboard', 'total_products')}</div>
+                            <div class="stat-value">${products.length}<span data-i18n="dashboard.items"> ${t('dashboard', 'items')}</span></div>
+                            <i class="fas fa-tshirt stat-icon"></i>
+                        </div>
+                    </a>
+                    <a href="#/orders" class="stat-card-link">
+                        <div class="stat-card">
+                            <div class="stat-label" data-i18n="dashboard.total_orders">${t('dashboard', 'total_orders')}</div>
+                            <div class="stat-value">${orders.length}<span data-i18n="dashboard.items"> ${t('dashboard', 'items')}</span></div>
+                            <i class="fas fa-shopping-cart stat-icon"></i>
+                        </div>
+                    </a>
+                    <a href="#/customers" class="stat-card-link">
+                        <div class="stat-card">
+                            <div class="stat-label" data-i18n="dashboard.total_customers">${t('dashboard', 'total_customers')}</div>
+                            <div class="stat-value">${customers.length}<span data-i18n="customers.count_unit"> ${t('customers', 'count_unit')}</span></div>
+                            <i class="fas fa-users stat-icon"></i>
+                        </div>
+                    </a>
+                    <a href="#/products" class="stat-card-link">
+                        <div class="stat-card">
+                            <div class="stat-label" data-i18n="inventory.stock">${t('inventory', 'stock')}</div>
+                            <div class="stat-value">${totalStock.toLocaleString()}</div>
+                            <i class="fas fa-boxes stat-icon"></i>
+                        </div>
+                    </a>
                 </div>
             </div>
-            <div class="form-row" style="gap:1rem; flex-wrap:wrap;">
-                <div class="card" style="flex:1; min-width:300px;">
-                    <div class="action-bar">
-                        <div class="action-bar-left">
-                            <h3><i class="fas fa-clock"></i> <span data-i18n="orders.pending">${t('orders', 'pending')}</span> (${pendingOrders.length})</h3>
-                        </div>
-                        <div class="action-bar-right">
-                            <a href="#/orders" class="btn btn-sm btn-secondary"><span data-i18n="dashboard.view_all">${t('dashboard', 'view_all')}</span> <i class="fas fa-arrow-right"></i></a>
-                        </div>
-                    </div>
-        `;
-        if (pendingOrders.length === 0) {
-            html += `<p class="text-muted" data-i18n="common.no_data">${t('common', 'no_data')}</p>`;
-        } else {
-            const productNames = {};
-            products.forEach(p => productNames[p.id] = p.original_title);
-            html += `<div style="overflow-x:auto;"><table class="table"><thead><tr><th data-i18n="orders.order_number">${t('orders', 'order_number')}</th><th data-i18n="orders.product">${t('orders', 'product')}</th><th data-i18n="orders.quantity">${t('orders', 'quantity')}</th><th data-i18n="common.action">${t('common', 'action')}</th></tr></thead><tbody>`;
-            pendingOrders.slice(0, 5).forEach(o => {
-                html += `
-                    <tr>
-                        <td><strong>#${o.order_number || o.id}</strong></td>
-                        <td>${productNames[o.product_id] || '-'}</td>
-                        <td>${o.quantity}</td>
-                        <td><a href="#/orders/${o.id}/ship" class="btn btn-sm btn-success"><i class="fas fa-truck"></i> <span data-i18n="orders.ship">${t('orders', 'ship')}</span></a></td>
-                    </tr>
-                `;
-            });
-            html += '</tbody></table></div>';
-        }
-        html += `
-                </div>
-                <div class="card" style="flex:1; min-width:300px;">
-                    <div class="action-bar">
-                        <div class="action-bar-left">
-                            <h3><i class="fas fa-exclamation-triangle text-warning"></i> <span data-i18n="dashboard.low_stock">${t('dashboard', 'low_stock')}</span></h3>
-                        </div>
-                        <div class="action-bar-right">
-                            <a href="#/products" class="btn btn-sm btn-secondary"><span data-i18n="dashboard.view_all">${t('dashboard', 'view_all')}</span> <i class="fas fa-arrow-right"></i></a>
-                        </div>
-                    </div>
-                    <p class="text-warning"><span data-i18n="dashboard.low_stock">${t('dashboard', 'low_stock')}</span>: <strong>${lowStock.length}</strong></p>
-        `;
-        const alerts = [...lowStock, ...outOfStock].slice(0, 5);
-        if (alerts.length === 0) {
-            html += `<p class="text-muted" data-i18n="dashboard.no_low_stock">${t('dashboard', 'no_low_stock')}</p>`;
-        } else {
-            html += `<table class="table"><thead><tr><th data-i18n="products.title">${t('products', 'title')}</th><th data-i18n="inventory.stock">${t('inventory', 'stock')}</th><th data-i18n="common.status">${t('common', 'status')}</th></tr></thead><tbody>`;
-            alerts.forEach(p => {
-                const avail = (p.current_stock || 0) - (p.reserved_stock || 0);
-                const statusText = avail <= 0 ? t('common', 'out_of_stock') : t('dashboard', 'low_stock');
-                html += `
-                    <tr>
-                        <td>${p.original_title || '-'}</td>
-                        <td>${avail} / ${p.current_stock || 0}</td>
-                        <td><span class="badge ${avail <= 0 ? 'badge-cancelled' : 'badge-pending'}">${statusText}</span></td>
-                    </tr>
-                `;
-            });
-            html += '</tbody></table>';
-        }
-        html += `
-                </div>
+            <div class="text-muted" style="font-size:0.75rem; text-align:right; margin-top:0.25rem;">
+                <span data-i18n="dashboard.data_source">${t('dashboard', 'data_source')}</span>:
+                ${typeof DB.getProductsAsync === 'function' && DB.getProductsDataSource && DB.getProductsDataSource().name === 'SupabaseProductsDataSource'
+                    ? 'Supabase (remote)'
+                    : 'localStorage'}
             </div>
             <div class="card mt-4">
                 <div class="action-bar">
                     <div class="action-bar-left">
-                        <h3><i class="fas fa-history"></i> <span data-i18n="dashboard.recent_orders">${t('dashboard', 'recent_orders')}</span></h3>
+                        <h3><i class="fas fa-history"></i> 최근판매</h3>
                     </div>
                     <div class="action-bar-right">
                         <a href="#/orders" class="btn btn-sm btn-secondary"><span data-i18n="dashboard.view_all">${t('dashboard', 'view_all')}</span> <i class="fas fa-arrow-right"></i></a>
@@ -353,21 +362,13 @@ const App = {
         if (recentOrders.length === 0) {
             html += `<p class="text-muted" data-i18n="common.no_data">${t('common', 'no_data')}</p>`;
         } else {
-            const productNames = {};
-            const customerNames = {};
-            products.forEach(p => productNames[p.id] = p.original_title);
-            customers.forEach(c => customerNames[c.id] = c.name);
-            const statusLabels = { PENDING: 'badge-pending', SHIPPED: 'badge-shipped', COMPLETED: 'badge-completed', CANCELLED: 'badge-cancelled' };
-            html += `<div style="overflow-x:auto;"><table class="table"><thead><tr><th data-i18n="orders.order_number">${t('orders', 'order_number')}</th><th data-i18n="orders.customer">${t('orders', 'customer')}</th><th data-i18n="orders.product">${t('orders', 'product')}</th><th data-i18n="orders.selling_price">${t('orders', 'selling_price')}</th><th data-i18n="orders.status">${t('orders', 'status')}</th></tr></thead><tbody>`;
+            html += `<div style="overflow-x:auto;"><table class="table"><thead><tr><th>고객이름</th><th>브랜드</th><th>상품</th></tr></thead><tbody>`;
             recentOrders.forEach(o => {
-                const statusKey = (o.status || 'PENDING').toLowerCase();
                 html += `
                     <tr>
-                        <td><strong>#${o.order_number || o.id}</strong></td>
-                        <td>${customerNames[o.customer_id] || '-'}</td>
-                        <td>${productNames[o.product_id] || '-'}</td>
-                        <td class="font-bold">${((o.selling_price || 0) * (o.quantity || 0)).toLocaleString()} <span data-i18n="common.currency">${t('common', 'currency')}</span></td>
-                        <td><span class="badge ${statusLabels[o.status] || 'badge-pending'}">${t('orders', statusKey)}</span></td>
+                        <td>${o.customer_name || o.customer_name_snapshot || '-'}</td>
+                        <td>${o.brand || o.brand_snapshot || '-'}</td>
+                        <td>${o.product_name || o.product_title || o.product_title_snapshot || '-'}</td>
                     </tr>
                 `;
             });
@@ -503,10 +504,6 @@ const App = {
                 <div id="keywordFormArea"></div>
                 <div class="action-bar">
                     <div class="action-bar-left">
-                        <label class="checkbox-wrapper">
-                            <input type="checkbox" class="select-all-cb" data-target="keywords">
-                            ${t('products', 'select_all')}
-                        </label>
                         <button class="btn btn-sm btn-danger" onclick="App.batchDeleteKeywords()">
                             <i class="fas fa-trash"></i> ${t('products', 'delete')}
                         </button>
@@ -814,6 +811,10 @@ style.textContent = `
 `;
 document.head.appendChild(style);
 
-document.addEventListener('DOMContentLoaded', () => {
-    App.init();
-});
+// Expose App globally so app-bootstrap.js can control initialization.
+// The auto DOMContentLoaded bootstrap was removed; app-bootstrap.js now drives App.init().
+if (typeof window !== 'undefined') {
+    window.App = App;
+} else if (typeof globalThis !== 'undefined') {
+    globalThis.App = App;
+}
