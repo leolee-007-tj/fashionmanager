@@ -821,6 +821,64 @@ const SmartInventoryWorkbookImporter = {
         `;
     },
 
+    // ==================== Duplicate file guard ====================
+    _importedFilesKey: 'lesoul_imported_files_v1',
+
+    _fileScopeKey(scope) {
+        let storeId = '';
+        try {
+            storeId = window.LESOULAppBootstrap?.getContext?.()?.activeMembership?.storeId || '';
+        } catch (e) {
+            storeId = '';
+        }
+        return `${scope}@${storeId || 'default'}`;
+    },
+
+    _readImportedFiles() {
+        try {
+            return JSON.parse(localStorage.getItem(this._importedFilesKey) || '[]');
+        } catch (e) {
+            return [];
+        }
+    },
+
+    async _hashFile(file) {
+        try {
+            const buffer = await file.arrayBuffer();
+            if (window.crypto && window.crypto.subtle) {
+                const digest = await window.crypto.subtle.digest('SHA-256', buffer);
+                return Array.from(new Uint8Array(digest))
+                    .map(b => b.toString(16).padStart(2, '0')).join('');
+            }
+            return `size:${file.size}:${file.name}`;
+        } catch (e) {
+            return `size:${file.size}:${file.name}`;
+        }
+    },
+
+    _isDuplicateImportFile(hash, scope) {
+        if (!hash) return false;
+        const key = this._fileScopeKey(scope);
+        const allKey = this._fileScopeKey('smart:all');
+        return this._readImportedFiles().some(record =>
+            record && record.h === hash && (record.s === key || record.s === allKey)
+        );
+    },
+
+    _markImportFileSaved(hash, name, scope) {
+        if (!hash) return;
+        const key = this._fileScopeKey(scope);
+        const list = this._readImportedFiles().filter(record =>
+            !(record && record.h === hash && record.s === key)
+        );
+        list.unshift({ h: hash, n: String(name || ''), s: key, at: Date.now() });
+        try {
+            localStorage.setItem(this._importedFilesKey, JSON.stringify(list.slice(0, 100)));
+        } catch (e) {
+            // 저장 공간 부족 등은 무시 (중복 차단이 저장을 막지 않도록)
+        }
+    },
+
     startAnalysis(target) {
         const isCurrentPage = App.capturePageGuard?.() || (() => true);
         const fileInput = document.getElementById('smartExcelFile');
@@ -834,7 +892,14 @@ const SmartInventoryWorkbookImporter = {
             if (!isCurrentPage()) return;
             try {
                 const data = new Uint8Array(e.target.result);
+                const fileHash = await this._hashFile(file);
+                if (this._isDuplicateImportFile(fileHash, 'smart:all')) {
+                    App.flash('이미 저장한 파일입니다. 같은 파일은 다시 저장할 수 없습니다.', 'warning');
+                    return;
+                }
                 const preview = this.analyze(data, file.name);
+                preview._fileHash = fileHash;
+                preview._fileName = file.name;
                 await this._hydrateRemotePreview(preview);
                 if (!isCurrentPage()) return;
                 this._renderPreview(preview, target);
@@ -1092,6 +1157,13 @@ const SmartInventoryWorkbookImporter = {
             return;
         }
 
+        const previewHash = preview._fileHash || '';
+        const previewScope = `smart:${target}`;
+        if (this._isDuplicateImportFile(previewHash, previewScope)) {
+            App.flash('이미 저장한 파일입니다. 같은 파일은 다시 저장할 수 없습니다.', 'warning');
+            return;
+        }
+
         if (this._saving) {
             App.flash('이미 저장 중입니다. 잠시만 기다려 주세요.', 'info');
             return;
@@ -1101,6 +1173,7 @@ const SmartInventoryWorkbookImporter = {
         this._setSaveButtonsDisabled(true);
         try {
             await this._executeSave(preview, target);
+            this._markImportFileSaved(previewHash, preview._fileName, previewScope);
         } catch (error) {
             App.flash(error && error.message
                 ? error.message

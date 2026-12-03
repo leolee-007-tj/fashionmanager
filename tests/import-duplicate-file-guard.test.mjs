@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const SMART_JS = fs.readFileSync(path.join(ROOT, 'js', 'smart-inventory-importer.js'), 'utf8');
+
+function section(startMarker, endMarker) {
+    const start = SMART_JS.indexOf(startMarker);
+    assert.ok(start >= 0, `missing marker: ${startMarker}`);
+    if (!endMarker) return SMART_JS.slice(start);
+    const end = SMART_JS.indexOf(endMarker, start);
+    assert.ok(end > start, `missing end marker: ${endMarker}`);
+    return SMART_JS.slice(start, end);
+}
+
+test('DFG1: duplicate file guard helpers exist', function () {
+    assert.match(SMART_JS, /_hashFile\(file\)/, 'should define _hashFile');
+    assert.match(SMART_JS, /_isDuplicateImportFile\(hash, scope\)/, 'should define _isDuplicateImportFile');
+    assert.match(SMART_JS, /_markImportFileSaved\(hash, name, scope\)/, 'should define _markImportFileSaved');
+    assert.match(SMART_JS, /_fileScopeKey\(scope\)/, 'should define _fileScopeKey');
+});
+
+test('DFG2: file fingerprint uses SHA-256 over file content', function () {
+    const hashSection = section('async _hashFile(file)', '_isDuplicateImportFile');
+    assert.match(hashSection, /arrayBuffer\(\)/, 'should read file bytes');
+    assert.match(hashSection, /crypto\.subtle\.digest\('SHA-256'/, 'should use SHA-256 digest');
+});
+
+test('DFG3: imported file history is persisted in localStorage', function () {
+    assert.match(SMART_JS, /_importedFilesKey:\s*'lesoul_imported_files_v1'/, 'should define storage key');
+    assert.match(SMART_JS, /localStorage\.setItem\(this\._importedFilesKey/, 'should persist history');
+});
+
+test('DFG4: analysis is blocked when the same file was already saved', function () {
+    const analysisSection = section('startAnalysis(target)', '_hydrateRemotePreview');
+    const hashIdx = analysisSection.indexOf('await this._hashFile(file)');
+    const dupIdx = analysisSection.indexOf("_isDuplicateImportFile(fileHash, 'smart:all')");
+    const analyzeIdx = analysisSection.indexOf('this.analyze(data, file.name)');
+    assert.ok(hashIdx >= 0, 'should hash the selected file');
+    assert.ok(dupIdx > hashIdx, 'should check duplicate after hashing');
+    assert.ok(analyzeIdx > dupIdx, 'should block before analysis when duplicate');
+    assert.match(analysisSection, /이미 저장한 파일입니다/, 'should warn about duplicate file');
+});
+
+test('DFG5: save is blocked when the same file was already saved for the same target', function () {
+    const saveSection = section('async savePreview(target)', '_setSaveButtonsDisabled(disabled)');
+    const dupIdx = saveSection.indexOf('this._isDuplicateImportFile(previewHash, previewScope)');
+    const execIdx = saveSection.indexOf('await this._executeSave(preview, target)');
+    assert.ok(dupIdx >= 0, 'should check duplicate before saving');
+    assert.ok(execIdx > dupIdx, 'duplicate check must run before _executeSave');
+    assert.match(saveSection, /이미 저장한 파일입니다/, 'should warn about duplicate file');
+});
+
+test('DFG6: file is marked as saved only after a successful save', function () {
+    const saveSection = section('async savePreview(target)', '_setSaveButtonsDisabled(disabled)');
+    const execIdx = saveSection.indexOf('await this._executeSave(preview, target)');
+    const markIdx = saveSection.indexOf('this._markImportFileSaved(previewHash, preview._fileName, previewScope)');
+    assert.ok(execIdx >= 0, 'should call _executeSave');
+    assert.ok(markIdx > execIdx, 'should mark file after _executeSave resolves');
+    const between = saveSection.slice(execIdx, markIdx);
+    assert.doesNotMatch(between, /catch\s*\(/, 'mark must not be inside the catch block');
+});
+
+test('DFG7: guard scope is isolated per store', function () {
+    const scopeSection = section('_fileScopeKey(scope)', '_readImportedFiles');
+    assert.match(scopeSection, /activeMembership\?\.storeId/, 'scope should include active store id');
+    assert.match(scopeSection, /@/, 'scope key should be composed with separator');
+});
+
+test('DFG8: guard never exposes tokens or full identifiers', function () {
+    const guardSection = section('// ==================== Duplicate file guard', 'startAnalysis(target)');
+    assert.doesNotMatch(guardSection, /service_role|apikey|access_token|password/i, 'guard must not reference secrets');
+    assert.doesNotMatch(guardSection, /console\.log/, 'guard must not log file contents');
+});
