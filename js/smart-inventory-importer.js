@@ -802,6 +802,19 @@ const SmartInventoryWorkbookImporter = {
                     <button class="btn btn-primary" onclick="SmartInventoryWorkbookImporter.startAnalysis('${target || ''}')">
                         <i class="fas fa-search"></i> ${t('excel', 'start_analysis') || '분석 시작'}
                     </button>
+                    <button class="btn btn-secondary" style="margin-left:0.5rem;" onclick="SmartInventoryWorkbookImporter.resetImportHistory()">
+                        <i class="fas fa-rotate-left"></i> 가져오기 기록 초기화
+                    </button>
+
+                    <div id="smartImportProgress" style="display:none; margin-top:1rem;">
+                        <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.35rem;">
+                            <span id="smartImportProgressLabel">준비 중...</span>
+                            <strong id="smartImportProgressPercent">0%</strong>
+                        </div>
+                        <div style="background:#e9ecef; border-radius:999px; height:10px; overflow:hidden;">
+                            <div id="smartImportProgressBar" style="height:100%; width:0%; background:linear-gradient(90deg,#667eea,#764ba2); transition:width 0.25s ease;"></div>
+                        </div>
+                    </div>
                 </div>
 
                 <div id="smartImportPreview" style="display:none; margin-top:1.5rem;">
@@ -879,6 +892,48 @@ const SmartInventoryWorkbookImporter = {
         }
     },
 
+    resetImportHistory() {
+        try {
+            localStorage.removeItem(this._importedFilesKey);
+        } catch (e) {
+            // ignore
+        }
+        App.flash('가져오기 기록을 초기화했습니다. 같은 파일을 다시 저장할 수 있습니다.', 'success');
+    },
+
+    _updateProgress(percent, label) {
+        try {
+            if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+            const box = document.getElementById('smartImportProgress');
+            if (!box) return;
+            box.style.display = 'block';
+            const value = Math.max(0, Math.min(100, Math.round(percent)));
+            const bar = document.getElementById('smartImportProgressBar');
+            const percentEl = document.getElementById('smartImportProgressPercent');
+            const labelEl = document.getElementById('smartImportProgressLabel');
+            if (bar) bar.style.width = value + '%';
+            if (percentEl) percentEl.textContent = value + '%';
+            if (labelEl && label) labelEl.textContent = label;
+            if (value >= 100) setTimeout(() => this._hideProgress(), 1200);
+        } catch (e) {
+            // 진행률 UI 실패가 저장 자체를 막지 않도록 무시
+        }
+    },
+
+    _hideProgress() {
+        try {
+            if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+            const box = document.getElementById('smartImportProgress');
+            if (box) box.style.display = 'none';
+            const bar = document.getElementById('smartImportProgressBar');
+            const percentEl = document.getElementById('smartImportProgressPercent');
+            if (bar) bar.style.width = '0%';
+            if (percentEl) percentEl.textContent = '0%';
+        } catch (e) {
+            // ignore
+        }
+    },
+
     startAnalysis(target) {
         const isCurrentPage = App.capturePageGuard?.() || (() => true);
         const fileInput = document.getElementById('smartExcelFile');
@@ -891,23 +946,29 @@ const SmartInventoryWorkbookImporter = {
         reader.onload = async (e) => {
             if (!isCurrentPage()) return;
             try {
+                this._updateProgress(30, '시트 분석 중...');
                 const data = new Uint8Array(e.target.result);
                 const fileHash = await this._hashFile(file);
                 if (this._isDuplicateImportFile(fileHash, 'smart:all')) {
+                    this._hideProgress();
                     App.flash('이미 저장한 파일입니다. 같은 파일은 다시 저장할 수 없습니다.', 'warning');
                     return;
                 }
                 const preview = this.analyze(data, file.name);
                 preview._fileHash = fileHash;
                 preview._fileName = file.name;
+                this._updateProgress(65, '서버 데이터와 대조 중...');
                 await this._hydrateRemotePreview(preview);
                 if (!isCurrentPage()) return;
                 this._renderPreview(preview, target);
+                this._updateProgress(100, '분석 완료');
             } catch (err) {
+                this._hideProgress();
                 console.error('Smart import analysis failed:', (err.message || '').slice(0, 100));
                 App.flash(t('common', 'error') + ': ' + (err.message || ''), 'error');
             }
         };
+        this._updateProgress(10, '파일 읽는 중...');
         reader.readAsArrayBuffer(file);
     },
 
@@ -1171,10 +1232,13 @@ const SmartInventoryWorkbookImporter = {
 
         this._saving = true;
         this._setSaveButtonsDisabled(true);
+        this._updateProgress(5, '저장 시작...');
         try {
-            await this._executeSave(preview, target);
-            this._markImportFileSaved(previewHash, preview._fileName, previewScope);
+            const result = await this._executeSave(preview, target, (percent, label) => this._updateProgress(percent, label));
+            const saveFailed = !!(result && result.errors && result.errors.length > 0);
+            if (!saveFailed) this._markImportFileSaved(previewHash, preview._fileName, previewScope);
         } catch (error) {
+            this._hideProgress();
             App.flash(error && error.message
                 ? error.message
                 : '저장하지 못했습니다. 로그인과 연결 상태를 확인한 뒤 다시 시도하세요.', 'danger');
@@ -1255,8 +1319,9 @@ const SmartInventoryWorkbookImporter = {
         `;
     },
 
-    async _executeSave(preview, target) {
+    async _executeSave(preview, target, onProgress) {
         const isCurrentPage = App.capturePageGuard?.() || (() => true);
+        const progress = typeof onProgress === 'function' ? onProgress : () => {};
         App.flash(t('common', 'saving') || '저장 중...', 'info');
 
         const normalizeLoose = (value) => String(value || '')
@@ -1271,6 +1336,7 @@ const SmartInventoryWorkbookImporter = {
         if (!isRemote) {
             throw new Error('스마트 엑셀 가져오기는 Supabase 원격 모드에서만 저장할 수 있습니다. 로그인과 매장 연결을 확인하세요.');
         }
+        progress(10, '저장 준비 중...');
 
         const extractedData = preview._extractedData || {};
         const summary = {
@@ -1299,6 +1365,7 @@ const SmartInventoryWorkbookImporter = {
         };
 
         try {
+            progress(15, '상품 저장 준비 중...');
             // Save products
             // Sales-only imports must still repair the cost of an existing product.
             // Creating brand-new products remains limited to products/all.
@@ -1427,6 +1494,7 @@ const SmartInventoryWorkbookImporter = {
                 }
             }
 
+            progress(50, '재고 반영 중...');
             // 현재재고 시트는 최종 재고의 권위 있는 원본이다.
             if ((target === 'products' || target === 'all') && extractedData.inventoryRows?.length) {
                 const products = await DB.getProductsAsync();
@@ -1459,6 +1527,7 @@ const SmartInventoryWorkbookImporter = {
                 }
             }
 
+            progress(65, '고객 저장 중...');
             // Save customers — use _extractedData._newCustomerCandidates (actual array)
             const newCustomerNames = (extractedData._newCustomerCandidates || []);
             if ((target === 'customers' || target === 'all') && newCustomerNames.length > 0) {
@@ -1482,6 +1551,7 @@ const SmartInventoryWorkbookImporter = {
                 }
             }
 
+            progress(78, '판매 저장 중...');
             // Save sales
             if ((target === 'sales' || target === 'all') && extractedData.salesRows && extractedData.salesRows.length > 0) {
                 // 브랜드가 비어 있어도 상품명으로 매칭할 수 있으므로 판매행을 버리지 않는다.
@@ -1514,6 +1584,7 @@ const SmartInventoryWorkbookImporter = {
                 }
             }
 
+            progress(90, '화면 갱신 중...');
             await this._refreshLiveDataAfterSave(target, summary);
             window.__LAST_SMART_EXCEL_IMPORT_EXECUTION_SUMMARY = summary;
             const repairMessage = summary.productCostsRepaired > 0
@@ -1526,11 +1597,15 @@ const SmartInventoryWorkbookImporter = {
                 summary.productCostRepairFailed > 0 ? 'warning' : 'success');
 
             if (isCurrentPage()) this._renderExecutionSummary(summary, target);
+            progress(100, '저장 완료');
+            return summary;
         } catch (e) {
             console.error('Smart import save failed:', (e.message || '').slice(0, 100));
             summary.errors.push('SAVE_FAILED: ' + (e.message || '').slice(0, 50));
             window.__LAST_SMART_EXCEL_IMPORT_EXECUTION_SUMMARY = summary;
+            progress(100, '저장 실패');
             App.flash(t('common', 'error') + ': ' + (e.message || ''), 'error');
+            return summary;
         }
     },
 

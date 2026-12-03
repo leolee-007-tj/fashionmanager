@@ -49,7 +49,7 @@ test('DFG4: analysis is blocked when the same file was already saved', function 
 test('DFG5: save is blocked when the same file was already saved for the same target', function () {
     const saveSection = section('async savePreview(target)', '_setSaveButtonsDisabled(disabled)');
     const dupIdx = saveSection.indexOf('this._isDuplicateImportFile(previewHash, previewScope)');
-    const execIdx = saveSection.indexOf('await this._executeSave(preview, target)');
+    const execIdx = saveSection.indexOf('await this._executeSave(preview, target,');
     assert.ok(dupIdx >= 0, 'should check duplicate before saving');
     assert.ok(execIdx > dupIdx, 'duplicate check must run before _executeSave');
     assert.match(saveSection, /이미 저장한 파일입니다/, 'should warn about duplicate file');
@@ -57,12 +57,35 @@ test('DFG5: save is blocked when the same file was already saved for the same ta
 
 test('DFG6: file is marked as saved only after a successful save', function () {
     const saveSection = section('async savePreview(target)', '_setSaveButtonsDisabled(disabled)');
-    const execIdx = saveSection.indexOf('await this._executeSave(preview, target)');
+    const execIdx = saveSection.indexOf('await this._executeSave(preview, target,');
     const markIdx = saveSection.indexOf('this._markImportFileSaved(previewHash, preview._fileName, previewScope)');
     assert.ok(execIdx >= 0, 'should call _executeSave');
     assert.ok(markIdx > execIdx, 'should mark file after _executeSave resolves');
     const between = saveSection.slice(execIdx, markIdx);
     assert.doesNotMatch(between, /catch\s*\(/, 'mark must not be inside the catch block');
+    assert.match(between, /saveFailed/, 'mark must be skipped when the save reported errors');
+});
+
+test('DFG9: progress UI exposes percent and bar elements', function () {
+    assert.match(SMART_JS, /id="smartImportProgress"/, 'should render progress container');
+    assert.match(SMART_JS, /id="smartImportProgressBar"/, 'should render progress bar');
+    assert.match(SMART_JS, /id="smartImportProgressPercent"/, 'should render percent label');
+});
+
+test('DFG10: progress is updated during analysis and save', function () {
+    assert.match(SMART_JS, /_updateProgress\(percent, label\)/, 'should define _updateProgress');
+    const analysisSection = section('startAnalysis(target)', 'readAsArrayBuffer(file);');
+    assert.match(analysisSection, /_updateProgress\(10, '파일 읽는 중/, 'analysis should start progress at file read');
+    assert.match(analysisSection, /_updateProgress\(100, '분석 완료'\)/, 'analysis should finish at 100%');
+    const execSection = section('async _executeSave(preview, target, onProgress)', '_isRemoteMode()');
+    assert.match(execSection, /progress\(10, '저장 준비 중/, 'save should report early progress');
+    assert.match(execSection, /progress\(100, '저장 완료'\)/, 'save should finish at 100%');
+});
+
+test('DFG11: import history can be reset by the user', function () {
+    assert.match(SMART_JS, /resetImportHistory\(\)/, 'should define resetImportHistory');
+    const resetSection = section('resetImportHistory()', '_updateProgress(percent, label)');
+    assert.match(resetSection, /localStorage\.removeItem\(this\._importedFilesKey\)/, 'reset should clear stored history');
 });
 
 test('DFG7: guard scope is isolated per store', function () {
