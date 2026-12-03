@@ -88,6 +88,16 @@ test('DFG11: import history can be reset by the user', function () {
     assert.match(resetSection, /localStorage\.removeItem\(this\._importedFilesKey\)/, 'reset should clear stored history');
 });
 
+test('DFG12: inventory apply runs in parallel batches with live progress', function () {
+    const invStart = SMART_JS.indexOf('재고 반영 준비 중');
+    assert.ok(invStart > 0, 'should announce inventory stage');
+    const invSection = SMART_JS.slice(invStart, SMART_JS.indexOf('// Save customers', invStart));
+    assert.match(invSection, /const concurrency = 8;/, 'should limit concurrency to 8');
+    assert.match(invSection, /Promise\.allSettled\(/, 'should update products in parallel batches');
+    assert.match(invSection, /progress\(percent, `재고 반영 중/, 'should report progress while applying inventory');
+    assert.doesNotMatch(invSection, /for\s*\(const row of extractedData\.inventoryRows\)[\s\S]*await DB\.updateProductAsync/, 'must not await per row sequentially');
+});
+
 test('DFG7: guard scope is isolated per store', function () {
     const scopeSection = section('_fileScopeKey(scope)', '_readImportedFiles');
     assert.match(scopeSection, /activeMembership\?\.storeId/, 'scope should include active store id');

@@ -1494,36 +1494,67 @@ const SmartInventoryWorkbookImporter = {
                 }
             }
 
-            progress(50, '재고 반영 중...');
+            progress(50, '재고 반영 준비 중...');
             // 현재재고 시트는 최종 재고의 권위 있는 원본이다.
             if ((target === 'products' || target === 'all') && extractedData.inventoryRows?.length) {
                 const products = await DB.getProductsAsync();
-                for (const row of extractedData.inventoryRows) {
-                    const alignedProduct = extractedData.productRows.find(p => p.sourceIndex === row.sourceIndex);
+                const buildKey = (title, brand, year, month, color, size, includeBrand) => {
+                    const head = includeBrand
+                        ? `${String(title || '').trim()}|${String(brand || '').trim()}`
+                        : `${String(title || '').trim()}`;
+                    return `${head}|${Number(year) || 0}|${Number(month) || 0}|${normalizeLoose(color)}|${normalizeLoose(size)}`;
+                };
+                const productByFullKey = new Map();
+                const productByTitleKey = new Map();
+                products.forEach(p => {
+                    const fullKey = buildKey(p.original_title, p.brand, p.stock_year, p.stock_month, p.color, p.size, true);
+                    const titleKey = buildKey(p.original_title, p.brand, p.stock_year, p.stock_month, p.color, p.size, false);
+                    if (!productByFullKey.has(fullKey)) productByFullKey.set(fullKey, p);
+                    if (!productByTitleKey.has(titleKey)) productByTitleKey.set(titleKey, p);
+                });
+
+                const productRowBySourceIndex = new Map();
+                (extractedData.productRows || []).forEach(p => productRowBySourceIndex.set(p.sourceIndex, p));
+
+                const stockByLegacyId = new Map();
+                extractedData.inventoryRows.forEach(row => {
+                    const alignedProduct = productRowBySourceIndex.get(row.sourceIndex);
                     const lookupTitle = row.title || alignedProduct?.title || '';
                     const lookupBrand = row.brand || alignedProduct?.brand || '';
                     const lookupYear = Number(alignedProduct?.stockYear || preview.inferredYear || 0);
                     const lookupMonth = Number(alignedProduct?.stockMonth || preview.inferredMonth || 0);
-                    const lookupColor = normalizeLoose(alignedProduct?.color);
-                    const lookupSize = normalizeLoose(alignedProduct?.size);
-                    const product = products.find(p =>
-                        String(p.original_title || '').trim() === lookupTitle &&
-                        (!lookupBrand || String(p.brand || '').trim() === lookupBrand) &&
-                        Number(p.stock_year) === lookupYear &&
-                        Number(p.stock_month) === lookupMonth &&
-                        normalizeLoose(p.color) === lookupColor &&
-                        normalizeLoose(p.size) === lookupSize
-                    );
+                    const lookupColor = alignedProduct?.color;
+                    const lookupSize = alignedProduct?.size;
+                    const product = lookupBrand
+                        ? productByFullKey.get(buildKey(lookupTitle, lookupBrand, lookupYear, lookupMonth, lookupColor, lookupSize, true))
+                        : productByTitleKey.get(buildKey(lookupTitle, lookupBrand, lookupYear, lookupMonth, lookupColor, lookupSize, false));
                     const legacyId = Number(product?.legacy_id || product?.id);
                     if (!product || !Number.isFinite(legacyId) || legacyId <= 0) {
                         summary.inboundSkipped++;
-                        continue;
+                        return;
                     }
-                    await DB.updateProductAsync(legacyId, {
-                        legacy_id: legacyId,
-                        current_stock: Math.max(0, row.stock)
+                    stockByLegacyId.set(legacyId, Math.max(0, row.stock));
+                });
+
+                const inventoryJobs = Array.from(stockByLegacyId, ([legacyId, stock]) => ({ legacyId, stock }));
+                const totalJobs = inventoryJobs.length;
+                const concurrency = 8;
+                let processedJobs = 0;
+                for (let i = 0; i < totalJobs; i += concurrency) {
+                    const batch = inventoryJobs.slice(i, i + concurrency);
+                    const results = await Promise.allSettled(batch.map(job =>
+                        DB.updateProductAsync(job.legacyId, {
+                            legacy_id: job.legacyId,
+                            current_stock: job.stock
+                        })
+                    ));
+                    results.forEach(result => {
+                        if (result.status === 'fulfilled') summary.inboundApplied++;
+                        else summary.inboundSkipped++;
                     });
-                    summary.inboundApplied++;
+                    processedJobs += batch.length;
+                    const percent = 50 + Math.round((processedJobs / Math.max(totalJobs, 1)) * 15);
+                    progress(percent, `재고 반영 중... (${processedJobs}/${totalJobs})`);
                 }
             }
 
