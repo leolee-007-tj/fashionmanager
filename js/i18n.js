@@ -80,6 +80,7 @@ const TRANSLATIONS = {
         product: { ko: '상품', zh: '商品', en: 'Product', ja: '商品' },
         quantity: { ko: '수량', zh: '数量', en: 'Quantity', ja: '数量' },
         selling_price: { ko: '최종흥정가(위안)', zh: '最终成交价(元)', en: 'Final Price (CNY)', ja: '最終価格(元)' },
+        discount_rate: { ko: '할인율', zh: '折扣率', en: 'Discount', ja: '値引率' },
         sale_date: { ko: '판매일', zh: '销售日', en: 'Sale Date', ja: '販売日' },
         status: { ko: '상태', zh: '状态', en: 'Status', ja: '状態' },
         pending: { ko: '대기', zh: '等待', en: 'Pending', ja: '待機' },

@@ -255,10 +255,12 @@ const Orders = {
                             <th>${t('orders', 'customer')}</th>
                             <th>${t('products', 'brand')}</th>
                             <th>${t('orders', 'product')}</th>
+                            <th class="text-right">${t('orders', 'base_price')}</th>
                             <th onclick="Orders.sort('selling_price')" class="${this.state.sortBy === 'selling_price' ? 'sort-active' : ''}">
                                 ${t('orders', 'selling_price')}
                                 <i class="fas fa-sort-${this.state.sortOrder === 'asc' ? 'up' : 'down'}"></i>
                             </th>
+                            <th class="text-right">${t('orders', 'discount_rate')}</th>
                             <th>${t('common', 'status')}</th>
                             <th>${t('common', 'action')}</th>
                         </tr>
@@ -279,6 +281,12 @@ const Orders = {
                 };
                 const deleteDisabled = !isPending ? `disabled title="${statusDeleteTitle[o.status] || 'PENDING 상태만 취소 가능'}"` : '';
                 const deleteOnclick = isPending ? `onclick="Orders.delete('${actionKey}')"` : '';
+                // 판매가(중국기준판매가)와 최종흥정가를 비교해 할인율 계산
+                const basePrice = Number(product && product.china_base_price) || 0;
+                const finalPrice = Number(o.selling_price) || 0;
+                const discountRate = basePrice > 0 && finalPrice > 0
+                    ? Math.round((1 - finalPrice / basePrice) * 100)
+                    : null;
                 html += `
                     <tr>
                         <td><input type="checkbox" class="row-checkbox" data-id="${actionKey}" data-target="orders" ${this.state.selected.has(actionKey) ? 'checked' : ''}></td>
@@ -286,7 +294,9 @@ const Orders = {
                         <td>${customer ? customer.name : (o.customer_name || '-')}</td>
                         <td>${product ? product.brand : (o.brand || '-')}</td>
                         <td>${product ? product.original_title : (o.product_name || o.product_title || '-')}</td>
+                        <td class="text-right">${basePrice > 0 ? basePrice.toLocaleString() + ' ' + t('common', 'currency') : '-'}</td>
                         <td class="font-bold">${(o.selling_price || 0).toLocaleString()} ${t('common', 'currency')}</td>
+                        <td class="text-right">${discountRate === null ? '-' : `<span style="color:${discountRate > 0 ? '#dc3545' : '#6c757d'};">${discountRate > 0 ? '-' : ''}${Math.abs(discountRate)}%</span>`}</td>
                         <td><span class="badge ${statusLabel[1]}">${statusLabel[0]}</span></td>
                         <td>
                             <button class="btn btn-sm btn-secondary" onclick="Orders.editOrder('${actionKey}')"><i class="fas fa-edit"></i></button>
