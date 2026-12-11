@@ -313,7 +313,46 @@ const Analytics = {
         return this.render();
     },
 
+    /**
+     * 표 머리글(data-tip)에 마우스를 올리면 마우스 옆에 설명 팝업을 표시한다.
+     * 이벤트는 document에 한 번만 등록한다.
+     */
+    _bindHeaderTips() {
+        if (this._headerTipsBound || typeof document === 'undefined') return;
+        this._headerTipsBound = true;
+        const tip = document.createElement('div');
+        tip.id = 'lesoul-hover-tip';
+        document.body.appendChild(tip);
+
+        const targetOf = e => (e.target && e.target.closest) ? e.target.closest('[data-tip]') : null;
+
+        document.addEventListener('mouseover', e => {
+            const target = targetOf(e);
+            if (!target) return;
+            tip.textContent = target.getAttribute('data-tip') || '';
+            tip.style.display = 'block';
+        });
+
+        document.addEventListener('mousemove', e => {
+            if (tip.style.display !== 'block') return;
+            const pad = 14;
+            const rect = tip.getBoundingClientRect();
+            let x = e.clientX + pad;
+            let y = e.clientY + pad;
+            if (x + rect.width > window.innerWidth - 8) x = e.clientX - rect.width - pad;
+            if (y + rect.height > window.innerHeight - 8) y = e.clientY - rect.height - pad;
+            tip.style.left = Math.max(8, x) + 'px';
+            tip.style.top = Math.max(8, y) + 'px';
+        });
+
+        document.addEventListener('mouseout', e => {
+            if (!targetOf(e)) return;
+            tip.style.display = 'none';
+        });
+    },
+
     render() {
+        this._bindHeaderTips();
         const year = this.state.year;
         const monthlyStats = this.calculateMonthlyStats(year);
         const annualStats = this.calculateAnnualStats(year, monthlyStats);
@@ -441,14 +480,14 @@ const Analytics = {
                                 <th>${t('analytics', 'month')}</th>
                                 <th class="text-center">${t('analytics', 'order_count')}</th>
                                 <th class="text-center">${t('analytics', 'sales_quantity')}</th>
-                                <th class="text-right">${t('analytics', 'revenue')}</th>
-                                <th class="text-right">${t('analytics', 'cost')}</th>
-                                <th class="text-right">${t('analytics', 'cost_krw')}</th>
-                                <th class="text-right">${t('analytics', 'profit')}</th>
-                                <th class="text-right">${t('analytics', 'expense')}</th>
-                                <th class="text-right"><strong>${t('analytics', 'net_profit')}</strong></th>
-                                <th class="text-right">${t('analytics', 'cost_ratio')}</th>
-                                <th class="text-right">${t('analytics', 'net_profit_margin')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_revenue')}">${t('analytics', 'revenue')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_cost')}">${t('analytics', 'cost')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_cost_krw')}">${t('analytics', 'cost_krw')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_profit')}">${t('analytics', 'profit')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_expense')}">${t('analytics', 'expense')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_net_profit')}"><strong>${t('analytics', 'net_profit')}</strong></th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_cost_ratio')}">${t('analytics', 'cost_ratio')}</th>
+                                <th class="text-right" data-tip="${t('analytics', 'tip_net_profit_margin')}">${t('analytics', 'net_profit_margin')}</th>
                             </tr>
                         </thead>
                         <tbody>

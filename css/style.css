@@ -1860,3 +1860,25 @@ textarea.form-control {
     .header-right { gap: 0.25rem; }
     .header-right .btn { padding: 0.35rem 0.55rem; font-size: 0.75rem; }
 }
+
+/* 표 머리글 설명 팝업 (마우스를 따라다니며 표시) */
+#lesoul-hover-tip {
+    position: fixed;
+    z-index: 10000;
+    max-width: 280px;
+    padding: 8px 10px;
+    background: rgba(33, 37, 41, 0.95);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1.45;
+    font-weight: 400;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    pointer-events: none;
+    display: none;
+    word-break: keep-all;
+}
+
+[data-tip] {
+    cursor: help;
+}
