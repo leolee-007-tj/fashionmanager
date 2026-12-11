@@ -164,6 +164,8 @@ const Analytics = {
             const totalQuantity = orders.reduce((s, o) => s + (o.quantity || 0), 0);
             const totalRevenue = orders.reduce((s, o) => s + (o.selling_price || 0) * (o.quantity || 0), 0);
             const totalCost = orders.reduce((s, o) => s + this._getOrderCost(o, products, exchangeDivisor) * (o.quantity || 0), 0);
+            // 한국에서 실제로 지불한 옷값(원 단위) = 한국돈 원가 × 수량 합계
+            const totalCostKrw = totalCost * exchangeDivisor;
             const profit = totalRevenue - totalCost;
             const costRatio = totalRevenue > 0 ? (totalCost / totalRevenue * 100) : 0;
             const profitMargin = totalRevenue > 0 ? (profit / totalRevenue * 100) : 0;
@@ -193,6 +195,7 @@ const Analytics = {
                 total_quantity: totalQuantity,
                 total_revenue: totalRevenue,
                 total_cost: totalCost,
+                total_cost_krw: totalCostKrw,
                 profit: profit,
                 cost_ratio: costRatio,
                 profit_margin: profitMargin,
@@ -211,6 +214,7 @@ const Analytics = {
             total_quantity: 0,
             total_revenue: 0,
             total_cost: 0,
+            total_cost_krw: 0,
             profit: 0,
             total_expense: 0,
             net_profit: 0,
@@ -223,6 +227,7 @@ const Analytics = {
             annual.total_quantity += m.total_quantity;
             annual.total_revenue += m.total_revenue;
             annual.total_cost += m.total_cost;
+            annual.total_cost_krw += m.total_cost_krw || 0;
             annual.total_expense += m.total_expense;
         });
         annual.profit = annual.total_revenue - annual.total_cost;
@@ -313,6 +318,7 @@ const Analytics = {
         const rateDate = this.state.liveRateUpdatedAt;
 
         const fmtCN = n => Math.round(n || 0).toLocaleString();
+        const fmtWon = n => Math.round(n || 0).toLocaleString();
         const fmtKR = n => Math.round((n || 0) * liveRate).toLocaleString();
         const fmtPct = n => Math.round(n || 0).toString();
         const currency = t('common', 'currency');
@@ -426,6 +432,7 @@ const Analytics = {
                                 <th class="text-center">${t('analytics', 'sales_quantity')}</th>
                                 <th class="text-right">${t('analytics', 'revenue')}</th>
                                 <th class="text-right">${t('analytics', 'cost')}</th>
+                                <th class="text-right">${t('analytics', 'cost_krw')}</th>
                                 <th class="text-right">${t('analytics', 'profit')}</th>
                                 <th class="text-right">${t('analytics', 'expense')}</th>
                                 <th class="text-right"><strong>${t('analytics', 'net_profit')}</strong></th>
@@ -441,6 +448,7 @@ const Analytics = {
                                 <td class="text-center">${stat.total_quantity}${t('common', 'pieces')}</td>
                                 <td class="text-right">${fmtCN(stat.total_revenue)} ${currency}</td>
                                 <td class="text-right">${fmtCN(stat.total_cost)} ${currency}</td>
+                                <td class="text-right">${fmtWon(stat.total_cost_krw)} ${currencyKR}</td>
                                 <td class="text-right" style="color:${stat.profit > 0 ? '#28a745' : '#dc3545'};">
                                     ${fmtCN(stat.profit)} ${currency}
                                 </td>
@@ -464,6 +472,7 @@ const Analytics = {
                                 <td class="text-center">${annualStats.total_quantity}${t('common', 'pieces')}</td>
                                 <td class="text-right">${fmtCN(annualStats.total_revenue)} ${currency}</td>
                                 <td class="text-right">${fmtCN(annualStats.total_cost)} ${currency}</td>
+                                <td class="text-right">${fmtWon(annualStats.total_cost_krw)} ${currencyKR}</td>
                                 <td class="text-right" style="color:#28a745;">${fmtCN(annualStats.profit)} ${currency}</td>
                                 <td class="text-right" style="color:#dc3545;">${fmtCN(annualStats.total_expense)} ${currency}</td>
                                 <td class="text-right">

@@ -181,6 +181,7 @@ const TRANSLATIONS = {
         title: { ko: '수익 분석', zh: '收益分析', en: 'Analytics', ja: '分析' },
         revenue: { ko: '매출액', zh: '销售额', en: 'Revenue', ja: '売上' },
         cost: { ko: '원가', zh: '原价', en: 'Cost', ja: '原価' },
+        cost_krw: { ko: '한국원가(원)', zh: '韩国原价(韩元)', en: 'Cost in KRW', ja: '韓国原価(ウォン)' },
         profit: { ko: '매출이익', zh: '销售利润', en: 'Profit', ja: '売上利益' },
         profit_margin: { ko: '이익률', zh: '利润率', en: 'Profit Margin', ja: '利益率' },
         cost_ratio: { ko: '원가비율', zh: '原价比率', en: 'Cost Ratio', ja: '原価比率' },
