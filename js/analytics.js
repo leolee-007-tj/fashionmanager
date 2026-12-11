@@ -124,31 +124,27 @@ const Analytics = {
     },
 
     /**
-     * 원가(한국돈 → 위안) 환산에 사용할 환율.
-     * 오늘 인터넷 환율(당일)을 우선 사용하고, 없으면 설정 환율로 대체한다.
+     * 수익분석의 원가 = 상품의 중국 기준판매가(1벌 기준).
+     * 기준판매가 = (한국 매입가 ÷ 설정 환율) × 배수 + 고정금액  (PriceCalculator와 동일)
+     * 상품에 저장된 china_base_price가 있으면 그 값을 그대로 사용한다.
      */
-    _getCostDivisor() {
-        const live = Number(this.state.liveExchangeRate);
-        if (live > 0) return live;
-        const configured = Number(this._getSettings().exchange_divisor);
-        return configured > 0 ? configured : 165;
-    },
-
-    _getOrderCost(order, products, exchangeDivisor) {
+    _getOrderCost(order, products) {
         const product = this._findOrderProduct(order, products);
-        const divisor = Number(exchangeDivisor) > 0 ? Number(exchangeDivisor) : this._getCostDivisor();
-        if (product && Number(product.korea_cost) > 0) {
-            return Number(product.korea_cost) / divisor;
-        }
-        if (order.actual_converted_cost_at_sale !== undefined && order.actual_converted_cost_at_sale !== null && order.actual_converted_cost_at_sale !== '') {
-            return order.actual_converted_cost_at_sale;
-        }
-        if (order.china_cost_at_sale !== undefined && order.china_cost_at_sale !== null && order.china_cost_at_sale !== '') {
-            return order.china_cost_at_sale;
-        }
-        if (product) {
-            return (product.actual_converted_cost != null) ? product.actual_converted_cost : 0;
-        }
+        const stored = Number(product && product.china_base_price);
+        if (stored > 0) return stored;
+
+        const settings = this._getSettings();
+        const divisor = Number(settings.exchange_divisor) > 0 ? Number(settings.exchange_divisor) : 165;
+        const multiplier = Number(settings.price_multiplier) > 0 ? Number(settings.price_multiplier) : 3;
+        const fixedRaw = settings.fixed_addition;
+        const fixedAddition = fixedRaw === undefined || fixedRaw === null || fixedRaw === '' ? 40 : (Number(fixedRaw) || 0);
+
+        const koreaCost = Number(product && product.korea_cost) || 0;
+        if (koreaCost > 0) return Math.round((koreaCost / divisor) * multiplier + fixedAddition);
+
+        // 상품 정보가 없으면 주문에 저장된 당시 원가(위안)로 기준판매가를 역산
+        const snapshotCost = Number(order.actual_converted_cost_at_sale ?? order.china_cost_at_sale);
+        if (snapshotCost > 0) return Math.round(snapshotCost * multiplier + fixedAddition);
         return 0;
     },
 
@@ -161,7 +157,6 @@ const Analytics = {
         const allOrders = this._getShippedOrders();
         const products = Array.isArray(this.state.products) ? this.state.products : DB.getProducts();
         const expenses = Array.isArray(this.state.expenses) ? this.state.expenses : DB.getExpenses();
-        const exchangeDivisor = this._getCostDivisor();
         const stats = [];
 
         for (let month = 1; month <= 12; month++) {
@@ -173,9 +168,7 @@ const Analytics = {
 
             const totalQuantity = orders.reduce((s, o) => s + (o.quantity || 0), 0);
             const totalRevenue = orders.reduce((s, o) => s + (o.selling_price || 0) * (o.quantity || 0), 0);
-            const totalCost = orders.reduce((s, o) => s + this._getOrderCost(o, products, exchangeDivisor) * (o.quantity || 0), 0);
-            // 한국에서 실제로 지불한 옷값(원 단위) = 한국돈 원가 × 수량 합계
-            const totalCostKrw = totalCost * exchangeDivisor;
+            const totalCost = orders.reduce((s, o) => s + this._getOrderCost(o, products) * (o.quantity || 0), 0);
             const profit = totalRevenue - totalCost;
             const costRatio = totalRevenue > 0 ? (totalCost / totalRevenue * 100) : 0;
             const profitMargin = totalRevenue > 0 ? (profit / totalRevenue * 100) : 0;
@@ -205,7 +198,6 @@ const Analytics = {
                 total_quantity: totalQuantity,
                 total_revenue: totalRevenue,
                 total_cost: totalCost,
-                total_cost_krw: totalCostKrw,
                 profit: profit,
                 cost_ratio: costRatio,
                 profit_margin: profitMargin,
@@ -224,7 +216,6 @@ const Analytics = {
             total_quantity: 0,
             total_revenue: 0,
             total_cost: 0,
-            total_cost_krw: 0,
             profit: 0,
             total_expense: 0,
             net_profit: 0,
@@ -237,7 +228,6 @@ const Analytics = {
             annual.total_quantity += m.total_quantity;
             annual.total_revenue += m.total_revenue;
             annual.total_cost += m.total_cost;
-            annual.total_cost_krw += m.total_cost_krw || 0;
             annual.total_expense += m.total_expense;
         });
         annual.profit = annual.total_revenue - annual.total_cost;
@@ -328,7 +318,6 @@ const Analytics = {
         const rateDate = this.state.liveRateUpdatedAt;
 
         const fmtCN = n => Math.round(n || 0).toLocaleString();
-        const fmtWon = n => Math.round(n || 0).toLocaleString();
         const fmtKR = n => Math.round((n || 0) * liveRate).toLocaleString();
         const fmtPct = n => Math.round(n || 0).toString();
         const currency = t('common', 'currency');
@@ -395,8 +384,8 @@ const Analytics = {
                             <h4 style="color:#e65100; margin-bottom:0.5rem;">${t('analytics', 'cost')}</h4>
                             <h2 style="color:#e65100; margin:0;">${fmtCN(annualStats.total_cost)} ${currency}</h2>
                             <p style="color:#666; margin:0.5rem 0 0; font-size:13px;">
-                                <span style="color:#888;">${t('analytics', 'korea_price')}: </span>
-                                <strong>${fmtKR(annualStats.total_cost)} ${currencyKR}</strong>
+                                <span style="color:#888;">${t('analytics', 'cost')}: </span>
+                                <strong>${t('analytics', 'cost_note')}</strong>
                             </p>
                             <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('analytics', 'cost_ratio')}: ${fmtPct(annualStats.cost_ratio)}%</p>
                         </div>
@@ -443,7 +432,6 @@ const Analytics = {
                                 <th class="text-center">${t('analytics', 'sales_quantity')}</th>
                                 <th class="text-right">${t('analytics', 'revenue')}</th>
                                 <th class="text-right">${t('analytics', 'cost')}</th>
-                                <th class="text-right">${t('analytics', 'cost_krw')}</th>
                                 <th class="text-right">${t('analytics', 'profit')}</th>
                                 <th class="text-right">${t('analytics', 'expense')}</th>
                                 <th class="text-right"><strong>${t('analytics', 'net_profit')}</strong></th>
@@ -459,7 +447,6 @@ const Analytics = {
                                 <td class="text-center">${stat.total_quantity}${t('common', 'pieces')}</td>
                                 <td class="text-right">${fmtCN(stat.total_revenue)} ${currency}</td>
                                 <td class="text-right">${fmtCN(stat.total_cost)} ${currency}</td>
-                                <td class="text-right">${fmtWon(stat.total_cost_krw)} ${currencyKR}</td>
                                 <td class="text-right" style="color:${stat.profit > 0 ? '#28a745' : '#dc3545'};">
                                     ${fmtCN(stat.profit)} ${currency}
                                 </td>
@@ -483,7 +470,6 @@ const Analytics = {
                                 <td class="text-center">${annualStats.total_quantity}${t('common', 'pieces')}</td>
                                 <td class="text-right">${fmtCN(annualStats.total_revenue)} ${currency}</td>
                                 <td class="text-right">${fmtCN(annualStats.total_cost)} ${currency}</td>
-                                <td class="text-right">${fmtWon(annualStats.total_cost_krw)} ${currencyKR}</td>
                                 <td class="text-right" style="color:#28a745;">${fmtCN(annualStats.profit)} ${currency}</td>
                                 <td class="text-right" style="color:#dc3545;">${fmtCN(annualStats.total_expense)} ${currency}</td>
                                 <td class="text-right">
