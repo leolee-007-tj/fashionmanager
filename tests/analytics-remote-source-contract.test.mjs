@@ -39,11 +39,9 @@ describe('Analytics remote source contract', () => {
         assert.match(source, /o\.status === 'SHIPPED' \|\| o\.status === 'COMPLETED'/);
     });
 
-    it('calculates cost from product China base price (기준판매가)', () => {
-        assert.match(source, /Number\(product && product\.china_base_price\)/);
-        assert.match(source, /settings\.price_multiplier/);
-        assert.match(source, /settings\.fixed_addition/);
-        assert.match(source, /Number\(settings\.exchange_divisor\)/);
+    it('calculates cost from product Korea cost and manager exchange divisor', () => {
+        assert.match(source, /Number\(product\.korea_cost\) \/ divisor/);
+        assert.match(source, /this\._getSettings\(\)\.exchange_divisor/);
     });
 
     it('calculates net profit and net profit margin after expenses', () => {

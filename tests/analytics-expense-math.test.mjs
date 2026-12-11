@@ -27,13 +27,10 @@ function setup() {
 
 test('UUID product matching never treats missing legacy IDs as equal', () => {
     const a = setup();
-    // 원가 = 기준판매가: (매입가 ÷ 설정환율) × 배수(3) + 고정금액(40)
-    assert.equal(a._getOrderCost(a.state.orders[0], a.state.products), 640);
-    assert.equal(a._getOrderCost({ product_id: null, actual_converted_cost_at_sale: 77 }, a.state.products), 271);
-    assert.equal(a._getOrderCost({ product_uuid: 'deleted-product', actual_converted_cost_at_sale: 88 }, a.state.products), 304);
-    assert.equal(a._getOrderCost({ product_id: 12 }, [{ id: 12, korea_cost: 49500 }]), 940);
-    // 상품에 저장된 기준판매가가 있으면 그 값을 그대로 사용
-    assert.equal(a._getOrderCost({ product_id: 13 }, [{ id: 13, korea_cost: 49500, china_base_price: 512 }]), 512);
+    assert.equal(a._getOrderCost(a.state.orders[0], a.state.products), 200);
+    assert.equal(a._getOrderCost({ product_id: null, actual_converted_cost_at_sale: 77 }, a.state.products), 77);
+    assert.equal(a._getOrderCost({ product_uuid: 'deleted-product', actual_converted_cost_at_sale: 88 }, a.state.products), 88);
+    assert.equal(a._getOrderCost({ product_id: 12 }, [{ id: 12, korea_cost: 49500 }]), 300);
 });
 
 test('expenses reduce net profit once, without altering gross profit or other months', () => {
@@ -41,30 +38,30 @@ test('expenses reduce net profit once, without altering gross profit or other mo
     const months = a.calculateMonthlyStats(2026);
     const sep = months[8], oct = months[9];
     assert.equal(sep.total_revenue, 1000);
-    assert.equal(sep.total_cost, 1280);
-    assert.equal(sep.profit, -280);
-    assert.equal(Math.round(sep.profit_margin), -28);
+    assert.equal(sep.total_cost, 400);
+    assert.equal(sep.profit, 600);
+    assert.equal(sep.profit_margin, 60);
     assert.equal(sep.total_expense, 350);
-    assert.equal(sep.net_profit, -630);
-    assert.equal(Math.round(sep.net_profit_margin), -63);
+    assert.equal(sep.net_profit, 250);
+    assert.equal(sep.net_profit_margin, 25);
     assert.equal(oct.total_expense, 200);
-    assert.equal(oct.net_profit, -240);
+    assert.equal(oct.net_profit, 0);
     assert.equal(a.getProductRanking(2026).find(r => r.title === '바지').quantity, 2);
     const annual = a.calculateAnnualStats(2026, months);
     assert.equal(annual.total_revenue, 1300);
-    assert.equal(annual.total_cost, 1620);
+    assert.equal(annual.total_cost, 500);
     assert.equal(annual.total_expense, 550);
-    assert.equal(annual.profit, -320);
-    assert.equal(annual.net_profit, -870);
-    assert.equal(annual.net_profit_margin, -870 / 1300 * 100);
+    assert.equal(annual.profit, 800);
+    assert.equal(annual.net_profit, 250);
+    assert.equal(annual.net_profit_margin, 250 / 1300 * 100);
 });
 
 test('manager exchange rate changes cost consistently in totals and brand ranking', () => {
     const a = setup();
     a.state.settings.exchange_divisor = 330;
-    assert.equal(a.calculateMonthlyStats(2026)[8].total_cost, 680);
-    assert.equal(a.getBrandRanking(2026).find(r => r.brand === 'Brand B').cost, 680);
-    assert.equal(a.calculateMonthlyStats(2026)[8].net_profit, -30);
+    assert.equal(a.calculateMonthlyStats(2026)[8].total_cost, 200);
+    assert.equal(a.getBrandRanking(2026).find(r => r.brand === 'Brand B').cost, 200);
+    assert.equal(a.calculateMonthlyStats(2026)[8].net_profit, 450);
 });
 
 test('expense-only months keep a real loss without NaN or infinity', () => {

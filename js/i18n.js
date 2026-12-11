@@ -181,7 +181,7 @@ const TRANSLATIONS = {
     analytics: {
         title: { ko: '수익 분석', zh: '收益分析', en: 'Analytics', ja: '分析' },
         revenue: { ko: '매출액', zh: '销售额', en: 'Revenue', ja: '売上' },
-        cost: { ko: '원가(기준판매가)', zh: '原价(基准售价)', en: 'Cost (Base Price)', ja: '原価(基準価格)' },
+        cost: { ko: '원가', zh: '原价', en: 'Cost', ja: '原価' },
         cost_krw: { ko: '한국원가(원)', zh: '韩国原价(韩元)', en: 'Cost in KRW', ja: '韓国原価(ウォン)' },
         profit: { ko: '매출이익', zh: '销售利润', en: 'Profit', ja: '売上利益' },
         profit_margin: { ko: '이익률', zh: '利润率', en: 'Profit Margin', ja: '利益率' },
@@ -194,8 +194,7 @@ const TRANSLATIONS = {
         monthly_trend: { ko: '월별 추이', zh: '月度趋势', en: 'Monthly Trend', ja: '月別推移' },
         korea_price: { ko: '한국돈', zh: '韩元', en: 'KRW', ja: '韓国ウォン' },
         exchange_info: { ko: '오늘 현재 인터넷 환율 적용', zh: '按今天互联网汇率计算', en: 'Today\'s live exchange rate applied', ja: '今日のインターネット為替レート適用' },
-        cost_exchange_info: { ko: '원가는 상품 기준판매가(매입가÷설정환율×배수+고정금액) 기준', zh: '原价按基准售价（进价÷设定汇率×倍数+固定金额）计算', en: 'Cost = base selling price (cost ÷ set rate × multiplier + fixed)', ja: '原価は基準価格（仕入値÷設定レート×倍率+固定額）基準' },
-        cost_note: { ko: '기준판매가 × 수량', zh: '基准售价 × 数量', en: 'Base price × quantity', ja: '基準価格 × 数量' },
+        cost_exchange_info: { ko: '원가(한국원가→위안)도 같은 당일 환율로 환산', zh: '原价（韩国原价→元）也按当日汇率换算', en: 'Cost is also converted with today\'s rate', ja: '原価（韓国原価→元）も当日レートで換算' },
         brand_ranking: { ko: '브랜드 순위', zh: '品牌排名', en: 'Brand Ranking', ja: 'ブランド順位' },
         product_ranking: { ko: '상품 순위', zh: '商品排名', en: 'Product Ranking', ja: '商品順位' },
         customer_ranking: { ko: '고객 순위', zh: '客户排名', en: 'Customer Ranking', ja: '顧客順位' },
