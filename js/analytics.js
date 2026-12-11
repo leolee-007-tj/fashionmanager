@@ -385,6 +385,17 @@ const Analytics = {
                             <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('analytics', 'cost_ratio')}: ${fmtPct(annualStats.cost_ratio)}%</p>
                         </div>
                     </div>
+                    <div class="form-group" style="flex:1;">
+                        <div class="info-box" style="background:#fdecea; text-align:center; padding:1rem; border-radius:8px;">
+                            <h4 style="color:#c62828; margin-bottom:0.5rem;">${t('analytics', 'expense')}</h4>
+                            <h2 style="color:#c62828; margin:0;">${fmtCN(annualStats.total_expense)} ${currency}</h2>
+                            <p style="color:#666; margin:0.5rem 0 0; font-size:13px;">
+                                <span style="color:#888;">${t('analytics', 'korea_price')}: </span>
+                                <strong>${fmtKR(annualStats.total_expense)} ${currencyKR}</strong>
+                            </p>
+                            <p style="color:#666; margin:0.25rem 0 0; font-size:12px;">${t('analytics', 'net_profit')} = ${t('analytics', 'profit')} − ${t('analytics', 'expense')}</p>
+                        </div>
+                    </div>
                 </div>
                 <p class="text-muted text-right" style="font-size:12px; margin-top:0.5rem;">
                     <i class="fas fa-info-circle"></i> ${t('analytics', 'korea_price')}: ${t('analytics', 'exchange_info')}
@@ -416,6 +427,7 @@ const Analytics = {
                                 <th class="text-right">${t('analytics', 'revenue')}</th>
                                 <th class="text-right">${t('analytics', 'cost')}</th>
                                 <th class="text-right">${t('analytics', 'profit')}</th>
+                                <th class="text-right">${t('analytics', 'expense')}</th>
                                 <th class="text-right"><strong>${t('analytics', 'net_profit')}</strong></th>
                                 <th class="text-right">${t('analytics', 'cost_ratio')}</th>
                                 <th class="text-right">${t('analytics', 'net_profit_margin')}</th>
@@ -432,6 +444,7 @@ const Analytics = {
                                 <td class="text-right" style="color:${stat.profit > 0 ? '#28a745' : '#dc3545'};">
                                     ${fmtCN(stat.profit)} ${currency}
                                 </td>
+                                <td class="text-right" style="color:#dc3545;">${fmtCN(stat.total_expense)} ${currency}</td>
                                 <td class="text-right">
                                     <strong style="color:${stat.net_profit >= 0 ? '#28a745' : '#dc3545'};">
                                         ${fmtCN(stat.net_profit)} ${currency}
@@ -452,6 +465,7 @@ const Analytics = {
                                 <td class="text-right">${fmtCN(annualStats.total_revenue)} ${currency}</td>
                                 <td class="text-right">${fmtCN(annualStats.total_cost)} ${currency}</td>
                                 <td class="text-right" style="color:#28a745;">${fmtCN(annualStats.profit)} ${currency}</td>
+                                <td class="text-right" style="color:#dc3545;">${fmtCN(annualStats.total_expense)} ${currency}</td>
                                 <td class="text-right">
                                     <strong style="color:${annualStats.net_profit >= 0 ? '#28a745' : '#dc3545'};">
                                         ${fmtCN(annualStats.net_profit)} ${currency}
