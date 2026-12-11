@@ -23,6 +23,40 @@ const Orders = {
     },
 
     /**
+     * 주문에 연결된 상품을 찾는다.
+     * UUID가 있으면 UUID만 신뢰하고, legacy 숫자 ID는 값이 있을 때만 비교한다.
+     * (null === null 오매칭으로 모든 주문이 첫 상품에 붙는 문제 방지)
+     */
+    _findOrderProduct(order, products) {
+        if (!order || !Array.isArray(products)) return undefined;
+        const key = v => (v === null || v === undefined) ? '' : String(v).trim();
+        const uuid = key(order.product_uuid);
+        if (uuid) {
+            const byUuid = products.find(p => key(p.remote_id) === uuid || key(p.id) === uuid);
+            if (byUuid) return byUuid;
+        }
+        const legacyId = key(order.product_id);
+        if (!legacyId || legacyId === '0') return undefined;
+        return products.find(p => key(p.id) === legacyId || key(p.legacy_id) === legacyId || key(p.remote_id) === legacyId);
+    },
+
+    /**
+     * 주문에 연결된 고객을 찾는다. 상품과 동일하게 UUID 우선, null ID 비교 금지.
+     */
+    _findOrderCustomer(order, customers) {
+        if (!order || !Array.isArray(customers)) return undefined;
+        const key = v => (v === null || v === undefined) ? '' : String(v).trim();
+        const uuid = key(order.customer_uuid);
+        if (uuid) {
+            const byUuid = customers.find(c => key(c.remote_id) === uuid || key(c.id) === uuid);
+            if (byUuid) return byUuid;
+        }
+        const legacyId = key(order.customer_id);
+        if (!legacyId || legacyId === '0') return undefined;
+        return customers.find(c => key(c.id) === legacyId || key(c.legacy_id) === legacyId || key(c.remote_id) === legacyId);
+    },
+
+    /**
      * 3-8A.9-A: remote read-only mode 판별.
      * SupabaseOrdersDataSource가 활성화된 경우 true.
      */
@@ -268,8 +302,8 @@ const Orders = {
                     <tbody>
             `;
             list.forEach(o => {
-                const product = products.find(p => p.id === o.product_id || p.remote_id === o.product_uuid);
-                const customer = customers.find(c => c.id === o.customer_id || c.remote_id === o.customer_uuid);
+                const product = this._findOrderProduct(o, products);
+                const customer = this._findOrderCustomer(o, customers);
                 const actionKey = this._getOrderActionKey(o);
                 const statusLabel = statusLabels[o.status] || ['', ''];
                 const isPending = o.status === 'PENDING';
@@ -281,8 +315,14 @@ const Orders = {
                 };
                 const deleteDisabled = !isPending ? `disabled title="${statusDeleteTitle[o.status] || 'PENDING 상태만 취소 가능'}"` : '';
                 const deleteOnclick = isPending ? `onclick="Orders.delete('${actionKey}')"` : '';
-                // 중국원가: 엑셀 출고 시트의 '중국원가' 값(주문에 저장된 출고 시점 값) 사용
-                const basePrice = Number(o.actual_converted_cost_at_sale ?? o.china_cost_at_sale ?? (product && product.actual_converted_cost)) || 0;
+                // 중국원가(출고): 엑셀 출고 시트의 '중국원가'(=기준판매가) 값.
+                // 출고 시점 스냅샷 우선, 없으면 상품의 기준판매가로 대체한다.
+                const basePrice = [
+                    o.china_cost_at_sale,
+                    product && product.china_base_price,
+                    o.actual_converted_cost_at_sale,
+                    product && product.actual_converted_cost
+                ].map(v => Number(v)).find(v => Number.isFinite(v) && v > 0) || 0;
                 const finalPrice = Number(o.selling_price) || 0;
                 const discountRate = basePrice > 0 && finalPrice > 0
                     ? Math.round((1 - finalPrice / basePrice) * 100)
