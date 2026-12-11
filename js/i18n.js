@@ -192,7 +192,7 @@ const TRANSLATIONS = {
         net_profit_margin: { ko: '순이익률', zh: '净利润率', en: 'Net Profit Margin', ja: '純利益率' },
         tip_revenue: { ko: '판매(출고·완료)된 주문의 최종흥정가 × 수량 합계입니다.', zh: '已出货/完成订单的最终成交价 × 数量合计。', en: 'Sum of final price × quantity for shipped/completed orders.', ja: '出荷・完了した注文の最終価格 × 数量の合計です。' },
         tip_cost: { ko: '상품의 한국원가를 오늘 환율로 위안화로 바꾼 금액 × 수량 합계입니다.', zh: '商品韩国原价按今日汇率换算成元后 × 数量合计。', en: 'Korea cost converted to CNY with today\'s rate, multiplied by quantity.', ja: '商品の韓国原価を今日のレートで元に換算し、数量を掛けた合計です。' },
-        tip_cost_krw: { ko: '한국에서 지불한 매입원가 합계(원)입니다. 원가(위안) × 오늘 환율.', zh: '在韩国支付的采购原价合计(韩元)。原价(元) × 今日汇率。', en: 'Total purchase cost paid in Korea (KRW) = cost in CNY × today\'s rate.', ja: '韓国で支払った仕入原価の合計(ウォン)。原価(元) × 今日のレート。' },
+        tip_cost_krw: { ko: '한국에서 지불한 원가 합계(원)입니다.', zh: '在韩国支付的原价合计(韩元)。', en: 'Total cost paid in Korea (KRW).', ja: '韓国で支払った原価の合計(ウォン)です。' },
         tip_profit: { ko: '매출액 − 원가. 경비를 빼기 전의 이익입니다.', zh: '销售额 − 原价。扣除费用前的利润。', en: 'Revenue − cost. Profit before expenses.', ja: '売上 − 原価。経費を差し引く前の利益です。' },
         tip_expense: { ko: '해당 월에 등록한 경비 합계(기름값·임대료 등)입니다.', zh: '该月登记的费用合计(油费、租金等)。', en: 'Total expenses registered for the month (fuel, rent, etc.).', ja: 'その月に登録した経費の合計(燃料費・家賃など)です。' },
         tip_net_profit: { ko: '매출액 − 원가 − 경비. 실제로 남는 이익입니다.', zh: '销售额 − 原价 − 费用。实际剩余的利润。', en: 'Revenue − cost − expenses. The actual remaining profit.', ja: '売上 − 原価 − 経費。実際に残る利益です。' },
