@@ -41,6 +41,21 @@ const Orders = {
     },
 
     /**
+     * 할인율 표시값. 부호 없이 정수 %로 보여주고,
+     * 중국어에서는 지불 비율인 '折' 단위로 변환한다. (예: 44% 할인 → 5.6折)
+     */
+    _formatDiscountRate(rate) {
+        const value = Number(rate);
+        if (!Number.isFinite(value)) return '-';
+        const lang = (typeof currentLang !== 'undefined' && currentLang) ? currentLang : 'ko';
+        if (lang === 'zh') {
+            const zhe = Math.round((1 - value / 100) * 10 * 10) / 10;
+            return (Number.isInteger(zhe) ? String(zhe) : zhe.toFixed(1)) + '折';
+        }
+        return Math.abs(Math.round(value)) + '%';
+    },
+
+    /**
      * 주문에 연결된 고객을 찾는다. 상품과 동일하게 UUID 우선, null ID 비교 금지.
      */
     _findOrderCustomer(order, customers) {
@@ -336,7 +351,7 @@ const Orders = {
                         <td>${product ? product.original_title : (o.product_name || o.product_title || '-')}</td>
                         <td class="text-right">${basePrice > 0 ? basePrice.toLocaleString() + ' ' + t('common', 'currency') : '-'}</td>
                         <td class="font-bold">${(o.selling_price || 0).toLocaleString()} ${t('common', 'currency')}</td>
-                        <td class="text-right">${discountRate === null ? '-' : `<span style="color:${discountRate > 0 ? '#dc3545' : '#6c757d'};">${discountRate > 0 ? '-' : ''}${Math.abs(discountRate)}%</span>`}</td>
+                        <td class="text-right">${discountRate === null ? '-' : `<span style="color:${discountRate > 0 ? '#dc3545' : '#6c757d'};">${this._formatDiscountRate(discountRate)}</span>`}</td>
                         <td><span class="badge ${statusLabel[1]}">${statusLabel[0]}</span></td>
                         <td>
                             <button class="btn btn-sm btn-secondary" onclick="Orders.editOrder('${actionKey}')"><i class="fas fa-edit"></i></button>
