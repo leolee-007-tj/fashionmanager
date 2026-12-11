@@ -506,6 +506,7 @@ const TRANSLATIONS = {
         filter: { ko: '필터', zh: '筛选', en: 'Filter', ja: 'フィルター' },
         items: { ko: '벌', zh: '件', en: 'items', ja: '点' },
         pieces: { ko: '벌', zh: '件', en: 'pieces', ja: '点' },
+        count_suffix: { ko: '건', zh: '件', en: 'orders', ja: '件' },
         item_count: { ko: '판매 수량(벌)', zh: '销售数量(件)', en: 'Sold (pcs)', ja: '販売数(点)' },
         currency: { ko: '위안', zh: '元', en: 'CNY', ja: '元' },
         currency_kr: { ko: '원', zh: '韩元', en: 'KRW', ja: 'ウォン' },
