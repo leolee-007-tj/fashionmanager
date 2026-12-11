@@ -334,7 +334,15 @@ const Analytics = {
         });
 
         document.addEventListener('mousemove', e => {
-            if (tip.style.display !== 'block') return;
+            const target = targetOf(e);
+            if (!target) {
+                tip.style.display = 'none';
+                return;
+            }
+            if (tip.style.display !== 'block') {
+                tip.textContent = target.getAttribute('data-tip') || '';
+                tip.style.display = 'block';
+            }
             const pad = 14;
             const rect = tip.getBoundingClientRect();
             let x = e.clientX + pad;
@@ -349,6 +357,8 @@ const Analytics = {
             if (!targetOf(e)) return;
             tip.style.display = 'none';
         });
+
+        document.addEventListener('scroll', () => { tip.style.display = 'none'; }, true);
     },
 
     render() {
