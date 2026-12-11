@@ -194,6 +194,7 @@ const TRANSLATIONS = {
         monthly_trend: { ko: '월별 추이', zh: '月度趋势', en: 'Monthly Trend', ja: '月別推移' },
         korea_price: { ko: '한국돈', zh: '韩元', en: 'KRW', ja: '韓国ウォン' },
         exchange_info: { ko: '오늘 현재 인터넷 환율 적용', zh: '按今天互联网汇率计算', en: 'Today\'s live exchange rate applied', ja: '今日のインターネット為替レート適用' },
+        cost_exchange_info: { ko: '원가(한국원가→위안)도 같은 당일 환율로 환산', zh: '原价（韩国原价→元）也按当日汇率换算', en: 'Cost is also converted with today\'s rate', ja: '原価（韓国原価→元）も当日レートで換算' },
         brand_ranking: { ko: '브랜드 순위', zh: '品牌排名', en: 'Brand Ranking', ja: 'ブランド順位' },
         product_ranking: { ko: '상품 순위', zh: '商品排名', en: 'Product Ranking', ja: '商品順位' },
         customer_ranking: { ko: '고객 순위', zh: '客户排名', en: 'Customer Ranking', ja: '顧客順位' },

@@ -123,10 +123,20 @@ const Analytics = {
         return products.find(p => key(p.remote_id) === id || key(p.id) === id || key(p.legacy_id) === id);
     },
 
+    /**
+     * 원가(한국돈 → 위안) 환산에 사용할 환율.
+     * 오늘 인터넷 환율(당일)을 우선 사용하고, 없으면 설정 환율로 대체한다.
+     */
+    _getCostDivisor() {
+        const live = Number(this.state.liveExchangeRate);
+        if (live > 0) return live;
+        const configured = Number(this._getSettings().exchange_divisor);
+        return configured > 0 ? configured : 165;
+    },
+
     _getOrderCost(order, products, exchangeDivisor) {
         const product = this._findOrderProduct(order, products);
-        const configuredDivisor = exchangeDivisor ?? this._getSettings().exchange_divisor;
-        const divisor = Number(configuredDivisor) > 0 ? Number(configuredDivisor) : 165;
+        const divisor = Number(exchangeDivisor) > 0 ? Number(exchangeDivisor) : this._getCostDivisor();
         if (product && Number(product.korea_cost) > 0) {
             return Number(product.korea_cost) / divisor;
         }
@@ -151,7 +161,7 @@ const Analytics = {
         const allOrders = this._getShippedOrders();
         const products = Array.isArray(this.state.products) ? this.state.products : DB.getProducts();
         const expenses = Array.isArray(this.state.expenses) ? this.state.expenses : DB.getExpenses();
-        const exchangeDivisor = Number(this._getSettings().exchange_divisor) || 165;
+        const exchangeDivisor = this._getCostDivisor();
         const stats = [];
 
         for (let month = 1; month <= 12; month++) {
@@ -406,6 +416,7 @@ const Analytics = {
                 <p class="text-muted text-right" style="font-size:12px; margin-top:0.5rem;">
                     <i class="fas fa-info-circle"></i> ${t('analytics', 'korea_price')}: ${t('analytics', 'exchange_info')}
                     (1 CNY ≈ ${liveRate.toFixed(2)} KRW${rateDate ? ' / ' + rateDate.toLocaleString(currentLang === 'ko' ? 'ko-KR' : 'en-US') : ''})
+                    · ${t('analytics', 'cost_exchange_info')}
                 </p>
 
                 <!-- 그래프: 월별 매출/이익 -->
