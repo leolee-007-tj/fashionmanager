@@ -255,7 +255,7 @@ const Orders = {
                             <th>${t('orders', 'customer')}</th>
                             <th>${t('products', 'brand')}</th>
                             <th>${t('orders', 'product')}</th>
-                            <th class="text-right">${t('orders', 'base_price')}</th>
+                            <th class="text-right">${t('orders', 'china_cost_out')}</th>
                             <th onclick="Orders.sort('selling_price')" class="${this.state.sortBy === 'selling_price' ? 'sort-active' : ''}">
                                 ${t('orders', 'selling_price')}
                                 <i class="fas fa-sort-${this.state.sortOrder === 'asc' ? 'up' : 'down'}"></i>
@@ -281,8 +281,8 @@ const Orders = {
                 };
                 const deleteDisabled = !isPending ? `disabled title="${statusDeleteTitle[o.status] || 'PENDING 상태만 취소 가능'}"` : '';
                 const deleteOnclick = isPending ? `onclick="Orders.delete('${actionKey}')"` : '';
-                // 판매가(중국기준판매가)와 최종흥정가를 비교해 할인율 계산
-                const basePrice = Number(product && product.china_base_price) || 0;
+                // 중국원가: 엑셀 출고 시트의 '중국원가' 값(주문에 저장된 출고 시점 값) 사용
+                const basePrice = Number(o.actual_converted_cost_at_sale ?? o.china_cost_at_sale ?? (product && product.actual_converted_cost)) || 0;
                 const finalPrice = Number(o.selling_price) || 0;
                 const discountRate = basePrice > 0 && finalPrice > 0
                     ? Math.round((1 - finalPrice / basePrice) * 100)
